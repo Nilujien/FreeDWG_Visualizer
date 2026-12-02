@@ -24,10 +24,17 @@
       <div id="view">
         <p id="empty">Glissez-déposez un fichier .dwg ici, ou utilisez les boutons ci-dessus.</p>
       </div>
-      <footer id="statusbar"><span id="coords">X — · Y —</span><span id="hint">Molette : zoom · Glisser : déplacer · Double-clic : tout voir</span></footer>
+      <footer id="statusbar"><span id="coords">X — · Y —</span><span id="hint">Clic : sélectionner · Maj + glisser : fenêtre · Glisser : déplacer · Molette : zoom</span></footer>
     </div>
     <aside id="panel">
       <p id="status">Aucun fichier.</p>
+      <section id="selection" hidden>
+        <div class="section-head">
+          <h2 id="sel-title">Sélection</h2>
+          <span><button id="sel-zoom" class="link">Zoomer</button> · <button id="sel-clear" class="link">Effacer</button></span>
+        </div>
+        <table id="sel-props"></table>
+      </section>
       <div class="cards" id="summary"></div>
       <section id="layers-section" hidden>
         <div class="section-head">

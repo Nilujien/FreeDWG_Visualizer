@@ -8,6 +8,7 @@
 import type { DwgDatabase } from '@mlightcad/libredwg-web';
 import { ShapeUtils, Vector2 } from 'three';
 import { ACI } from './aci';
+import { textCorners } from './selection';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Ent = any;
@@ -45,7 +46,22 @@ export interface LayerInfo { name: string; color: number; visible: boolean; coun
 
 export interface Layout { name: string; blockHandle: string; isModel: boolean; limits: Rect | null }
 
+/** Géométrie d'un objet de premier niveau, pour la sélection (coordonnées du dessin). */
+export interface Pick {
+  id: number;
+  entity: Ent;
+  layer: string;
+  color: number;
+  segs: number[];
+  tris: number[];
+  pts: number[];
+  texts: TextItem[];
+  bbox: Rect;
+}
+
 export interface Drawing {
+  /** Objets sélectionnables de l'espace affiché (le contenu des fenêtres de présentation n'en fait pas partie). */
+  picks: Pick[];
   /** Lots de géométrie (clé interne : calque + fenêtre). */
   layers: Map<string, LayerBatch>;
   /** Calques utilisés, dans l'ordre de la table des calques. */
@@ -227,7 +243,9 @@ export function buildDrawing(db: DwgDatabase, layout?: Layout): Drawing {
   const layers = new Map<string, LayerBatch>();
   const drawn = new Map<string, number>();
   const skipped = new Map<string, number>();
-  const infinite: { p: Pt; d: Pt; both: boolean; batch: LayerBatch; color: number }[] = [];
+  const infinite: { p: Pt; d: Pt; both: boolean; batch: LayerBatch; color: number; pick: Pick | null }[] = [];
+  const picks: Pick[] = [];
+  let pick: Pick | null = null; // objet de premier niveau en cours de dessin
   const clips: Rect[] = [];
   const layerCount = new Map<string, number>();
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
@@ -282,15 +300,20 @@ export function buildDrawing(db: DwgDatabase, layout?: Layout): Drawing {
       const q = tf(m, pts[i]);
       b.segs.push(prev.x, prev.y, q.x, q.y);
       b.segColors.push(color);
+      pick?.segs.push(prev.x, prev.y, q.x, q.y);
       grow(q.x, q.y);
       prev = q;
     }
-    if (closed) { b.segs.push(prev.x, prev.y, first.x, first.y); b.segColors.push(color); }
+    if (closed) {
+      b.segs.push(prev.x, prev.y, first.x, first.y);
+      b.segColors.push(color);
+      pick?.segs.push(prev.x, prev.y, first.x, first.y);
+    }
   };
 
   const addTri = (b: LayerBatch, color: number, m: M, a: Pt, c: Pt, d: Pt) => {
     const p = [tf(m, a), tf(m, c), tf(m, d)];
-    for (const q of p) { b.tris.push(q.x, q.y); grow(q.x, q.y); }
+    for (const q of p) { b.tris.push(q.x, q.y); pick?.tris.push(q.x, q.y); grow(q.x, q.y); }
     b.triColors.push(color);
   };
 
@@ -299,7 +322,9 @@ export function buildDrawing(db: DwgDatabase, layout?: Layout): Drawing {
     const p = tf(m, t);
     const sy = Math.hypot(m[2], m[3]);
     const rot = Math.atan2(m[1], m[0]);
-    b.texts.push({ ...t, x: p.x, y: p.y, h: t.h * sy, rot: t.rot + rot, color });
+    const item = { ...t, x: p.x, y: p.y, h: t.h * sy, rot: t.rot + rot, color };
+    b.texts.push(item);
+    pick?.texts.push(item);
     grow(p.x, p.y);
   };
 
@@ -474,6 +499,7 @@ export function buildDrawing(db: DwgDatabase, layout?: Layout): Drawing {
         const p = tf(ctx.m, e.position);
         b.points.push(p.x, p.y);
         b.pointColors.push(color);
+        pick?.pts.push(p.x, p.y);
         grow(p.x, p.y);
         break;
       }
@@ -580,7 +606,7 @@ export function buildDrawing(db: DwgDatabase, layout?: Layout): Drawing {
       }
       case 'RAY':
       case 'XLINE':
-        infinite.push({ p: tf(ctx.m, e.firstPoint), d: { x: e.unitDirection.x, y: e.unitDirection.y }, both: e.type === 'XLINE', batch: b, color });
+        infinite.push({ p: tf(ctx.m, e.firstPoint), d: { x: e.unitDirection.x, y: e.unitDirection.y }, both: e.type === 'XLINE', batch: b, color, pick });
         break;
       case 'VIEWPORT':
         if (!drawViewport(e, ctx)) return;
@@ -609,11 +635,14 @@ export function buildDrawing(db: DwgDatabase, layout?: Layout): Drawing {
     const frozen = new Set<string>((e.frozenLayers ?? e.frozenLayerNames ?? []).map(String));
     const vctx: Ctx = { m: vm, layer: null, color: null, depth: 1, clip: clips.length - 1 };
     growOn = false;
+    const own = pick;
+    pick = null; // le contenu de la fenêtre n'appartient pas à la fenêtre sélectionnée
     for (const child of modelEntities()) {
       if (frozen.has(child.layer)) continue;
       try { drawEntity(child, vctx); } catch { count(skipped, child.type); }
     }
     growOn = true;
+    pick = own;
     grow(rect.minX, rect.minY);
     grow(rect.maxX, rect.maxY);
     // Cadre de la fenêtre, sur le calque de la fenêtre
@@ -650,13 +679,20 @@ export function buildDrawing(db: DwgDatabase, layout?: Layout): Drawing {
     ? (space.entities?.length ? space.entities : (db.entities as Ent[]).filter((e) => e.ownerBlockRecordSoftId === space.handle))
     : modelEntities();
   for (const e of entities) {
+    pick = {
+      id: picks.length, entity: e, layer: e.layer ?? '0', color: 0xffffff,
+      segs: [], tris: [], pts: [], texts: [], bbox: { minX: 0, minY: 0, maxX: 0, maxY: 0 },
+    };
     try {
+      if (e.isVisible !== false) pick.color = effColor(e, root, pick.layer);
       drawEntity(e, root);
+      picks.push(pick);
     } catch (err) {
       console.warn('Entité ignorée', e.type, e.handle, err);
       count(skipped, e.type);
     }
   }
+  pick = null;
 
   // Droites infinies (XLINE, RAY) : prolongées bien au-delà de l'emprise du dessin.
   if (infinite.length) {
@@ -665,9 +701,21 @@ export function buildDrawing(db: DwgDatabase, layout?: Layout): Drawing {
     for (const r of infinite) {
       const a = r.both ? { x: r.p.x - r.d.x * L, y: r.p.y - r.d.y * L } : r.p;
       r.batch.segs.push(a.x, a.y, r.p.x + r.d.x * L, r.p.y + r.d.y * L);
+      r.pick?.segs.push(a.x, a.y, r.p.x + r.d.x * L, r.p.y + r.d.y * L);
       r.batch.segColors.push(r.color);
     }
   }
+
+  // Emprise de chaque objet sélectionnable ; on écarte ceux qui ne dessinent rien.
+  const selectable = picks.filter((pk) => {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    const add = (x: number, y: number) => { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); };
+    for (const arr of [pk.segs, pk.tris, pk.pts]) for (let i = 0; i < arr.length; i += 2) add(arr[i], arr[i + 1]);
+    for (const t of pk.texts) for (const [x, y] of textCorners(t)) add(x, y);
+    pk.bbox = { minX: x0, minY: y0, maxX: x1, maxY: y1 };
+    return Number.isFinite(x0);
+  });
+  selectable.forEach((pk, i) => { pk.id = i; });
 
   const sheet = layout && !layout.isModel ? layout.limits : null;
   if (sheet) { grow(sheet.minX, sheet.minY); grow(sheet.maxX, sheet.maxY); }
@@ -689,7 +737,7 @@ export function buildDrawing(db: DwgDatabase, layout?: Layout): Drawing {
   }
 
   return {
-    layers, layerList, sheet, drawn, skipped, savedView,
+    layers, layerList, sheet, drawn, skipped, savedView, picks: selectable,
     bounds: Number.isFinite(minX) ? { minX, minY, maxX, maxY } : null,
   };
 }

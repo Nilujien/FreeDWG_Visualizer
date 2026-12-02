@@ -2,6 +2,7 @@ import type { DwgDatabase } from '@mlightcad/libredwg-web';
 import { dwgVersion, readDwg } from './dwg';
 import { buildDrawing, listLayouts, type Drawing, type Layout } from './scene';
 import { Viewer } from './viewer';
+import { describe, typeLabel } from './properties';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const status = $('status');
@@ -120,6 +121,37 @@ $('layers').addEventListener('change', (e) => {
 });
 $('layers-all').addEventListener('click', () => { drawing?.layerList.forEach((l) => setLayer(l.name, true)); renderLayers(); });
 $('layers-none').addEventListener('click', () => { drawing?.layerList.forEach((l) => setLayer(l.name, false)); renderLayers(); });
+
+viewer.onSelectionChange = (picks) => {
+  const sec = $('selection');
+  sec.hidden = picks.length === 0;
+  if (!picks.length) return;
+  $('sel-title').textContent = picks.length === 1 ? 'Sélection' : `Sélection : ${picks.length} objets`;
+  let rows: [string, string][];
+  if (picks.length === 1) rows = describe(picks[0], esc);
+  else {
+    const byType = new Map<string, number>();
+    for (const p of picks) byType.set(typeLabel(p.entity.type), (byType.get(typeLabel(p.entity.type)) ?? 0) + 1);
+    const layers = [...new Set(picks.map((p) => p.layer))];
+    rows = [
+      ...[...byType].sort((a, b) => b[1] - a[1]).map(([t, n]) => [esc(t), String(n)] as [string, string]),
+      ['Calques', esc(layers.join(', '))],
+    ];
+  }
+  $('sel-props').innerHTML = rows.map(([k, v]) => `<tr><th>${k}</th><td>${v}</td></tr>`).join('');
+};
+$('sel-clear').addEventListener('click', () => viewer.setSelection([]));
+$('sel-zoom').addEventListener('click', () => {
+  const picks = viewer.getSelection();
+  if (!picks.length) return;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const p of picks) {
+    x0 = Math.min(x0, p.bbox.minX); y0 = Math.min(y0, p.bbox.minY);
+    x1 = Math.max(x1, p.bbox.maxX); y1 = Math.max(y1, p.bbox.maxY);
+  }
+  const m = Math.max(x1 - x0, y1 - y0, 1e-6) * 0.15;
+  viewer.zoomTo(x0 - m, y0 - m, x1 + m, y1 + m);
+});
 
 viewer.onCursor = (x, y) => {
   if (!drawing) return;

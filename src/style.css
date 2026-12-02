@@ -46,3 +46,8 @@ details h2 { margin-top: 10px; }
 table { width: 100%; border-collapse: collapse; background: var(--panel); border-radius: 6px; overflow: hidden; }
 td { padding: 4px 8px; border-bottom: 1px solid var(--line); font-size: 13px; }
 td.num { text-align: right; font-variant-numeric: tabular-nums; }
+
+#selection { margin-bottom: 12px; }
+#selection .section-head { margin-top: 0; }
+#sel-props th { text-align: left; font-weight: 400; color: var(--muted); font-size: 12px; padding: 4px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; vertical-align: top; }
+#sel-props td { overflow-wrap: anywhere; }

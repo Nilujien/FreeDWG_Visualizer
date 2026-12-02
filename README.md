@@ -12,6 +12,10 @@ Lit un fichier DWG directement dans le navigateur grâce à LibreDWG compilé en
 Interface : onglets Objet / présentations (avec les fenêtres découpées à leur cadre), panneau des calques
 (afficher ou masquer, conservé d'un onglet à l'autre), coordonnées sous le curseur.
 
+Sélection : clic sur un objet (Maj ou Ctrl + clic pour ajouter ou retirer), Maj + glisser pour une fenêtre
+(de gauche à droite : objets entièrement dedans ; de droite à gauche : objets qui touchent aussi), Échap pour effacer.
+Les propriétés de l'objet (type, calque, couleur, longueur, rayon, texte, bloc…) s'affichent dans le panneau.
+
 Commandes : molette = zoom autour du curseur, glisser = déplacement, double-clic ou « Ajuster » = toute l'emprise.
 À l'ouverture, la vue enregistrée dans le fichier est utilisée, comme dans AutoCAD.
 Aucun serveur : le fichier ne quitte pas le poste.
