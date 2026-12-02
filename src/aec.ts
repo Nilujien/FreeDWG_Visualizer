@@ -1,6 +1,7 @@
 /** Objets AutoCAD Architecture (AEC) : noms en français et préparation pour l'affichage. */
 import type { CustomEntity } from './dwg';
 import { decodeProxyGraphics, type Primitive } from './proxy';
+import { reconstructAec, type AecInfo } from './aecGeometry';
 
 const NAMES: Record<string, [string, string]> = {
   // classe : [singulier, pluriel]
@@ -68,10 +69,12 @@ export interface ProxyEntity {
   isVisible: boolean;
   prims: Primitive[];
   unsupported: number[];
+  /** Cotes retrouvées dans les données de l'objet, quand sa géométrie a été reconstruite. */
+  aec?: AecInfo;
 }
 
 export function toProxyEntities(list: CustomEntity[], space: 'model' | 'paper', year: number): ProxyEntity[] {
-  return list.filter((c) => c.space === space).map((c) => {
+  const ents: ProxyEntity[] = list.filter((c) => c.space === space).map((c) => {
     const decoded = c.graphics ? decodeProxyGraphics(c.graphics, year) : { prims: [], unsupported: new Set<number>() };
     return {
       type: 'PROXY_GRAPHICS', handle: c.handle, className: c.className, appName: c.appName,
@@ -79,6 +82,18 @@ export function toProxyEntities(list: CustomEntity[], space: 'model' | 'paper', 
       prims: decoded.prims, unsupported: [...decoded.unsupported],
     };
   });
+  // Graphismes réduits à un cadre : on reconstruit la géométrie à partir des données de l'objet.
+  const data = new Map(list.map((c) => [c.handle, c.data]));
+  try {
+    const shapes = reconstructAec(ents.map((e) => ({ handle: e.handle, className: e.className, prims: e.prims, data: data.get(e.handle) ?? null })));
+    for (const e of ents) {
+      const sh = shapes.get(e.handle);
+      if (sh) { e.prims = sh.prims; e.aec = sh.info; }
+    }
+  } catch (err) {
+    console.warn('Reconstruction AEC impossible', err);
+  }
+  return ents;
 }
 
 /** Résumé par classe pour le panneau de diagnostic. */

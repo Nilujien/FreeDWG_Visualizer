@@ -39,6 +39,13 @@ de secours qu'AutoCAD Architecture enregistre avec chaque objet (`src/proxy.ts`,
 DWG de l'Open Design Alliance). Le panneau « AutoCAD Architecture » liste les objets par type et signale
 ceux qui n'ont pas de graphismes (fichier enregistré avec PROXYGRAPHICS = 0).
 
+Certains fichiers (enregistrés par un logiciel sans le module Architecture) n'ont comme graphismes
+qu'un cadre et le nom de la classe. Pour les murs droits, portes et fenêtres, la géométrie est alors
+reconstruite à partir des données propres de l'objet (`src/aecGeometry.ts`) : le repère de placement
+(origine et axes) et les cotes y sont repérables, même si le format n'est pas documenté. Chaque
+hypothèse sur les cotes est vérifiée contre le cadre enregistré ; si rien ne correspond, l'objet
+garde son cadre. Le sens d'ouverture des portes (côté des paumelles) est une supposition.
+
 Limites : on voit la représentation enregistrée (en général le plan), le calque d'origine de ces objets
 n'est pas lisible (ils sont regroupés par type), et les styles ou jeux de propriétés restent illisibles.
 
