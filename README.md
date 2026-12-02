@@ -1,11 +1,20 @@
 # FreeDWG Visualizer
 
+Version en ligne : https://nilujien.github.io/FreeDWG_Visualizer/
+
 Lit un fichier DWG directement dans le navigateur grâce à LibreDWG compilé en WebAssembly
 (`@mlightcad/libredwg-web`) et affiche l'espace objet en 2D avec Three.js.
 
 - `src/dwg.ts` : lecture du fichier (WebAssembly)
 - `src/scene.ts` : conversion des entités en segments, triangles et textes, regroupés par calque
 - `src/viewer.ts` : rendu WebGL, textes sur un canvas superposé, zoom et déplacement
+
+Interface : onglets Objet / présentations (avec les fenêtres découpées à leur cadre), panneau des calques
+(afficher ou masquer, conservé d'un onglet à l'autre), coordonnées sous le curseur.
+
+Sélection : clic sur un objet (Maj ou Ctrl + clic pour ajouter ou retirer), Maj + glisser pour une fenêtre
+(de gauche à droite : objets entièrement dedans ; de droite à gauche : objets qui touchent aussi), Échap pour effacer.
+Les propriétés de l'objet (type, calque, couleur, longueur, rayon, texte, bloc…) s'affichent dans le panneau.
 
 Commandes : molette = zoom autour du curseur, glisser = déplacement, double-clic ou « Ajuster » = toute l'emprise.
 À l'ouverture, la vue enregistrée dans le fichier est utilisée, comme dans AutoCAD.

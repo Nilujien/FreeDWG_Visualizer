@@ -8,6 +8,7 @@
 import type { DwgDatabase } from '@mlightcad/libredwg-web';
 import { ShapeUtils, Vector2 } from 'three';
 import { ACI } from './aci';
+import { textCorners } from './selection';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Ent = any;
@@ -22,10 +23,14 @@ export interface TextItem {
   base: 'alphabetic' | 'bottom' | 'middle' | 'top';
 }
 
+export interface Rect { minX: number; minY: number; maxX: number; maxY: number }
+
+/** Géométrie d'un calque ; en présentation, une par fenêtre (clip = cadre de la fenêtre). */
 export interface LayerBatch {
   name: string;
   color: number;
   visible: boolean;
+  clip: Rect | null;
   /** Segments : x1, y1, x2, y2 à la suite. */
   segs: number[];
   segColors: number[];
@@ -37,17 +42,61 @@ export interface LayerBatch {
   texts: TextItem[];
 }
 
+export interface LayerInfo { name: string; color: number; visible: boolean; count: number }
+
+export interface Layout { name: string; blockHandle: string; isModel: boolean; limits: Rect | null }
+
+/** Géométrie d'un objet de premier niveau, pour la sélection (coordonnées du dessin). */
+export interface Pick {
+  id: number;
+  entity: Ent;
+  layer: string;
+  color: number;
+  segs: number[];
+  tris: number[];
+  pts: number[];
+  texts: TextItem[];
+  bbox: Rect;
+}
+
 export interface Drawing {
+  /** Objets sélectionnables de l'espace affiché (le contenu des fenêtres de présentation n'en fait pas partie). */
+  picks: Pick[];
+  /** Lots de géométrie (clé interne : calque + fenêtre). */
   layers: Map<string, LayerBatch>;
-  bounds: { minX: number; minY: number; maxX: number; maxY: number } | null;
+  /** Calques utilisés, dans l'ordre de la table des calques. */
+  layerList: LayerInfo[];
+  bounds: Rect | null;
+  /** Feuille de la présentation (limites du papier), absente pour l'espace objet. */
+  sheet: Rect | null;
   /** Nombre d'entités dessinées par type, et types ignorés. */
   drawn: Map<string, number>;
   skipped: Map<string, number>;
   /** Vue enregistrée dans le fichier (fenêtre « *Active »), affichée à l'ouverture comme dans AutoCAD. */
-  savedView: { minX: number; minY: number; maxX: number; maxY: number } | null;
+  savedView: Rect | null;
 }
 
-interface Ctx { m: M; layer: string | null; color: number | null; depth: number }
+interface Ctx { m: M; layer: string | null; color: number | null; depth: number; clip: number }
+
+/** Espace objet et présentations du fichier, dans l'ordre des onglets d'AutoCAD. */
+export function listLayouts(db: DwgDatabase): Layout[] {
+  const blocks = new Map<string, Ent>((db.tables.BLOCK_RECORD.entries as Ent[]).map((b) => [b.handle, b]));
+  const objs: Ent[] = ((db as any).objects?.LAYOUT ?? []).slice().sort((a: Ent, b: Ent) => (a.tabOrder ?? 0) - (b.tabOrder ?? 0));
+  const out: Layout[] = [];
+  for (const l of objs) {
+    const b = blocks.get(l.paperSpaceTableId ?? l.blockRecordHandle);
+    if (!b) continue;
+    const isModel = /^\*model_space$/i.test(b.name);
+    const lim = l.minLimit && l.maxLimit && l.maxLimit.x > l.minLimit.x
+      ? { minX: l.minLimit.x, minY: l.minLimit.y, maxX: l.maxLimit.x, maxY: l.maxLimit.y } : null;
+    out.push({ name: isModel ? 'Objet' : l.layoutName, blockHandle: b.handle, isModel, limits: isModel ? null : lim });
+  }
+  if (!out.some((l) => l.isModel)) {
+    const ms = [...blocks.values()].find((b) => /^\*model_space$/i.test(b.name));
+    if (ms) out.unshift({ name: 'Objet', blockHandle: ms.handle, isModel: true, limits: null });
+  }
+  return out;
+}
 
 const ID: M = [1, 0, 0, 1, 0, 0];
 const TAU = Math.PI * 2;
@@ -181,7 +230,7 @@ const area = (p: Pt[]) => {
   return a / 2;
 };
 
-export function buildDrawing(db: DwgDatabase): Drawing {
+export function buildDrawing(db: DwgDatabase, layout?: Layout): Drawing {
   const layerDefs = new Map<string, Ent>();
   for (const l of db.tables.LAYER.entries as Ent[]) layerDefs.set(l.name, l);
   const blocksByName = new Map<string, Ent>();
@@ -194,11 +243,16 @@ export function buildDrawing(db: DwgDatabase): Drawing {
   const layers = new Map<string, LayerBatch>();
   const drawn = new Map<string, number>();
   const skipped = new Map<string, number>();
-  const infinite: { p: Pt; d: Pt; both: boolean; batch: LayerBatch; color: number }[] = [];
+  const infinite: { p: Pt; d: Pt; both: boolean; batch: LayerBatch; color: number; pick: Pick | null }[] = [];
+  const picks: Pick[] = [];
+  let pick: Pick | null = null; // objet de premier niveau en cours de dessin
+  const clips: Rect[] = [];
+  const layerCount = new Map<string, number>();
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  let growOn = true; // désactivé dans les fenêtres : leur emprise est celle du cadre
 
   const grow = (x: number, y: number) => {
-    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    if (!growOn || !Number.isFinite(x) || !Number.isFinite(y)) return;
     if (x < minX) minX = x; if (x > maxX) maxX = x;
     if (y < minY) minY = y; if (y > maxY) maxY = y;
   };
@@ -210,16 +264,17 @@ export function buildDrawing(db: DwgDatabase): Drawing {
     return typeof l.color === 'number' ? l.color : 0xffffff;
   };
 
-  const batchFor = (name: string): LayerBatch => {
-    let b = layers.get(name);
+  const batchFor = (name: string, clip = -1): LayerBatch => {
+    const key = clip < 0 ? name : `${name}\u0000${clip}`;
+    let b = layers.get(key);
     if (!b) {
       const def = layerDefs.get(name);
       b = {
-        name, color: layerColor(def),
+        name, color: layerColor(def), clip: clip < 0 ? null : clips[clip],
         visible: !def || !(def.off || def.frozen || (def.colorIndex ?? 0) < 0),
         segs: [], segColors: [], tris: [], triColors: [], points: [], pointColors: [], texts: [],
       };
-      layers.set(name, b);
+      layers.set(key, b);
     }
     return b;
   };
@@ -245,15 +300,20 @@ export function buildDrawing(db: DwgDatabase): Drawing {
       const q = tf(m, pts[i]);
       b.segs.push(prev.x, prev.y, q.x, q.y);
       b.segColors.push(color);
+      pick?.segs.push(prev.x, prev.y, q.x, q.y);
       grow(q.x, q.y);
       prev = q;
     }
-    if (closed) { b.segs.push(prev.x, prev.y, first.x, first.y); b.segColors.push(color); }
+    if (closed) {
+      b.segs.push(prev.x, prev.y, first.x, first.y);
+      b.segColors.push(color);
+      pick?.segs.push(prev.x, prev.y, first.x, first.y);
+    }
   };
 
   const addTri = (b: LayerBatch, color: number, m: M, a: Pt, c: Pt, d: Pt) => {
     const p = [tf(m, a), tf(m, c), tf(m, d)];
-    for (const q of p) { b.tris.push(q.x, q.y); grow(q.x, q.y); }
+    for (const q of p) { b.tris.push(q.x, q.y); pick?.tris.push(q.x, q.y); grow(q.x, q.y); }
     b.triColors.push(color);
   };
 
@@ -262,7 +322,9 @@ export function buildDrawing(db: DwgDatabase): Drawing {
     const p = tf(m, t);
     const sy = Math.hypot(m[2], m[3]);
     const rot = Math.atan2(m[1], m[0]);
-    b.texts.push({ ...t, x: p.x, y: p.y, h: t.h * sy, rot: t.rot + rot, color });
+    const item = { ...t, x: p.x, y: p.y, h: t.h * sy, rot: t.rot + rot, color };
+    b.texts.push(item);
+    pick?.texts.push(item);
     grow(p.x, p.y);
   };
 
@@ -376,7 +438,8 @@ export function buildDrawing(db: DwgDatabase): Drawing {
   function drawEntity(e: Ent, ctx: Ctx) {
     if (e.isVisible === false) return;
     const layer = effLayer(e, ctx);
-    const b = batchFor(layer);
+    const b = batchFor(layer, ctx.clip);
+    layerCount.set(layer, (layerCount.get(layer) ?? 0) + 1);
     const color = effColor(e, ctx, layer);
     const m = ocs(e, ctx.m);
     let ok = true;
@@ -436,6 +499,7 @@ export function buildDrawing(db: DwgDatabase): Drawing {
         const p = tf(ctx.m, e.position);
         b.points.push(p.x, p.y);
         b.pointColors.push(color);
+        pick?.pts.push(p.x, p.y);
         grow(p.x, p.y);
         break;
       }
@@ -481,7 +545,7 @@ export function buildDrawing(db: DwgDatabase): Drawing {
           for (let c = 0; c < cols; c++) {
             const off = tf(rotate(e.rotation ?? 0), { x: c * (e.columnSpacing || 0), y: r * (e.rowSpacing || 0) });
             const im = mul(m, mul(translate(e.insertionPoint.x + off.x, e.insertionPoint.y + off.y), inner));
-            drawBlock(blk, { m: im, layer, color, depth: ctx.depth + 1 });
+            drawBlock(blk, { m: im, layer, color, depth: ctx.depth + 1, clip: ctx.clip });
           }
         }
         for (const a of e.attribs ?? []) drawEntity(a, ctx);
@@ -489,14 +553,14 @@ export function buildDrawing(db: DwgDatabase): Drawing {
       }
       case 'DIMENSION':
         if (!blocksByName.has(e.name)) { ok = false; break; }
-        drawBlock(blocksByName.get(e.name), { m: ctx.m, layer, color, depth: ctx.depth + 1 });
+        drawBlock(blocksByName.get(e.name), { m: ctx.m, layer, color, depth: ctx.depth + 1, clip: ctx.clip });
         break;
       case 'ACAD_TABLE': {
         const blk = blocksByHandle.get(e.blockRecordHandle);
         if (!blk) { ok = false; break; }
         const dv = e.directionVector;
         const rot = dv && (dv.x || dv.y) ? Math.atan2(dv.y, dv.x) : 0;
-        drawBlock(blk, { m: mul(ctx.m, mul(translate(e.startPoint.x, e.startPoint.y), rotate(rot))), layer, color, depth: ctx.depth + 1 });
+        drawBlock(blk, { m: mul(ctx.m, mul(translate(e.startPoint.x, e.startPoint.y), rotate(rot))), layer, color, depth: ctx.depth + 1, clip: ctx.clip });
         break;
       }
       case 'HATCH': {
@@ -542,15 +606,55 @@ export function buildDrawing(db: DwgDatabase): Drawing {
       }
       case 'RAY':
       case 'XLINE':
-        infinite.push({ p: tf(ctx.m, e.firstPoint), d: { x: e.unitDirection.x, y: e.unitDirection.y }, both: e.type === 'XLINE', batch: b, color });
+        infinite.push({ p: tf(ctx.m, e.firstPoint), d: { x: e.unitDirection.x, y: e.unitDirection.y }, both: e.type === 'XLINE', batch: b, color, pick });
+        break;
+      case 'VIEWPORT':
+        if (!drawViewport(e, ctx)) return;
         break;
       case 'ATTDEF': // définitions d'attributs : invisibles hors de l'éditeur de blocs
-      case 'VIEWPORT':
         return;
       default:
         ok = false;
     }
     count(ok ? drawn : skipped, e.type);
+  }
+
+  /**
+   * Fenêtre de présentation : l'espace objet vu à travers un cadre, à l'échelle de la fenêtre.
+   * La fenêtre n°1 représente la feuille elle-même et n'affiche rien.
+   */
+  function drawViewport(e: Ent, ctx: Ctx): boolean {
+    if (!layout || layout.isModel || ctx.depth > 0 || e.viewportId === 1 || e.status === 0) return false;
+    if (!(e.viewHeight > 0) || !(e.width > 0) || !(e.height > 0)) return false;
+    const c = e.viewportCenter, hw = e.width / 2, hh = e.height / 2;
+    const rect = { minX: c.x - hw, minY: c.y - hh, maxX: c.x + hw, maxY: c.y + hh };
+    clips.push(rect);
+    const k = e.height / e.viewHeight;
+    const t = e.targetPoint ?? { x: 0, y: 0 }, dc = e.viewCenter ?? e.displayCenter ?? { x: 0, y: 0 };
+    const vm = mul(translate(c.x, c.y), mul(scale(k, k), mul(rotate(-(e.twistAngle ?? 0)), translate(-(t.x + dc.x), -(t.y + dc.y)))));
+    const frozen = new Set<string>((e.frozenLayers ?? e.frozenLayerNames ?? []).map(String));
+    const vctx: Ctx = { m: vm, layer: null, color: null, depth: 1, clip: clips.length - 1 };
+    growOn = false;
+    const own = pick;
+    pick = null; // le contenu de la fenêtre n'appartient pas à la fenêtre sélectionnée
+    for (const child of modelEntities()) {
+      if (frozen.has(child.layer)) continue;
+      try { drawEntity(child, vctx); } catch { count(skipped, child.type); }
+    }
+    growOn = true;
+    pick = own;
+    grow(rect.minX, rect.minY);
+    grow(rect.maxX, rect.maxY);
+    // Cadre de la fenêtre, sur le calque de la fenêtre
+    const lay = effLayer(e, ctx);
+    addPolyline(batchFor(lay), effColor(e, ctx, lay), ID,
+      [{ x: rect.minX, y: rect.minY }, { x: rect.maxX, y: rect.minY }, { x: rect.maxX, y: rect.maxY }, { x: rect.minX, y: rect.maxY }], true);
+    return true;
+  }
+
+  function modelEntities(): Ent[] {
+    const ms = blocksByName.get('*Model_Space') ?? blocksByName.get('*MODEL_SPACE');
+    return ms?.entities?.length ? ms.entities : (db.entities as Ent[]).filter((x) => !ms || x.ownerBlockRecordSoftId === ms.handle);
   }
 
   function drawMText(b: LayerBatch, color: number, m: M, ins: Pt, raw: string, h: number, ap: number, rot: number, spacing: number) {
@@ -569,17 +673,26 @@ export function buildDrawing(db: DwgDatabase): Drawing {
     });
   }
 
-  const root: Ctx = { m: ID, layer: null, color: null, depth: 0 };
-  const ms = blocksByName.get('*Model_Space') ?? blocksByName.get('*MODEL_SPACE');
-  const entities: Ent[] = ms?.entities?.length ? ms.entities : (db.entities as Ent[]).filter((e) => !ms || e.ownerBlockRecordSoftId === ms.handle);
+  const root: Ctx = { m: ID, layer: null, color: null, depth: 0, clip: -1 };
+  const space = layout && !layout.isModel ? blocksByHandle.get(layout.blockHandle) : null;
+  const entities: Ent[] = space
+    ? (space.entities?.length ? space.entities : (db.entities as Ent[]).filter((e) => e.ownerBlockRecordSoftId === space.handle))
+    : modelEntities();
   for (const e of entities) {
+    pick = {
+      id: picks.length, entity: e, layer: e.layer ?? '0', color: 0xffffff,
+      segs: [], tris: [], pts: [], texts: [], bbox: { minX: 0, minY: 0, maxX: 0, maxY: 0 },
+    };
     try {
+      if (e.isVisible !== false) pick.color = effColor(e, root, pick.layer);
       drawEntity(e, root);
+      picks.push(pick);
     } catch (err) {
       console.warn('Entité ignorée', e.type, e.handle, err);
       count(skipped, e.type);
     }
   }
+  pick = null;
 
   // Droites infinies (XLINE, RAY) : prolongées bien au-delà de l'emprise du dessin.
   if (infinite.length) {
@@ -588,19 +701,43 @@ export function buildDrawing(db: DwgDatabase): Drawing {
     for (const r of infinite) {
       const a = r.both ? { x: r.p.x - r.d.x * L, y: r.p.y - r.d.y * L } : r.p;
       r.batch.segs.push(a.x, a.y, r.p.x + r.d.x * L, r.p.y + r.d.y * L);
+      r.pick?.segs.push(a.x, a.y, r.p.x + r.d.x * L, r.p.y + r.d.y * L);
       r.batch.segColors.push(r.color);
     }
   }
 
+  // Emprise de chaque objet sélectionnable ; on écarte ceux qui ne dessinent rien.
+  const selectable = picks.filter((pk) => {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    const add = (x: number, y: number) => { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); };
+    for (const arr of [pk.segs, pk.tris, pk.pts]) for (let i = 0; i < arr.length; i += 2) add(arr[i], arr[i + 1]);
+    for (const t of pk.texts) for (const [x, y] of textCorners(t)) add(x, y);
+    pk.bbox = { minX: x0, minY: y0, maxX: x1, maxY: y1 };
+    return Number.isFinite(x0);
+  });
+  selectable.forEach((pk, i) => { pk.id = i; });
+
+  const sheet = layout && !layout.isModel ? layout.limits : null;
+  if (sheet) { grow(sheet.minX, sheet.minY); grow(sheet.maxX, sheet.maxY); }
+
+  const layerList: LayerInfo[] = [];
+  for (const l of db.tables.LAYER.entries as Ent[]) {
+    const b = batchFor(l.name);
+    layerList.push({ name: l.name, color: b.color, visible: b.visible, count: layerCount.get(l.name) ?? 0 });
+  }
+  for (const [name, n] of layerCount) {
+    if (!layerDefs.has(name)) layerList.push({ name, color: 0xffffff, visible: true, count: n });
+  }
+
   const vp = ((db.tables as any).VPORT?.entries ?? []).find((v: Ent) => /^\*active$/i.test(v.name));
   let savedView: Drawing['savedView'] = null;
-  if (vp?.center && vp.viewHeight > 0) {
+  if (!sheet && vp?.center && vp.viewHeight > 0) {
     const hw = (vp.viewHeight * (vp.aspectRatio || 1)) / 2, hh = vp.viewHeight / 2;
     savedView = { minX: vp.center.x - hw, minY: vp.center.y - hh, maxX: vp.center.x + hw, maxY: vp.center.y + hh };
   }
 
   return {
-    layers, drawn, skipped, savedView,
+    layers, layerList, sheet, drawn, skipped, savedView, picks: selectable,
     bounds: Number.isFinite(minX) ? { minX, minY, maxX, maxY } : null,
   };
 }

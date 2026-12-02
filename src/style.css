@@ -13,7 +13,26 @@ h2 { font-size: 13px; margin: 16px 0 6px; color: var(--muted); font-weight: 600;
 .btn.secondary { background: var(--panel); border: 1px solid var(--line); color: var(--text); }
 .btn.icon { width: 34px; padding: 7px 0; font-weight: 600; }
 .layout { flex: 1; display: flex; min-height: 0; }
-#view { position: relative; flex: 1; min-width: 0; overflow: hidden; background: #1b1d23; }
+.main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+#view { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #1b1d23; }
+#tabs { display: flex; gap: 2px; padding: 4px 8px 0; border-bottom: 1px solid var(--line); overflow-x: auto; }
+#tabs:empty { display: none; }
+#tabs button { background: none; border: 1px solid transparent; border-bottom: 0; color: var(--muted); padding: 5px 12px; border-radius: 6px 6px 0 0; cursor: pointer; font: inherit; white-space: nowrap; }
+#tabs button[aria-selected="true"] { background: var(--panel); border-color: var(--line); color: var(--text); }
+#statusbar { display: flex; justify-content: space-between; gap: 12px; padding: 4px 12px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+@media (max-width: 760px) { #hint { display: none; } }
+.section-head { display: flex; justify-content: space-between; align-items: baseline; margin-top: 16px; }
+.section-head h2 { margin: 0 0 6px; }
+.link { background: none; border: 0; color: var(--accent); cursor: pointer; font: inherit; font-size: 12px; padding: 0; }
+#layers { list-style: none; margin: 0; padding: 0; background: var(--panel); border-radius: 6px; }
+#layers li { border-bottom: 1px solid var(--line); }
+#layers label { display: flex; align-items: center; gap: 8px; padding: 5px 8px; cursor: pointer; font-size: 13px; }
+#layers label.off { color: var(--muted); }
+#layers .name { flex: 1; overflow-wrap: anywhere; }
+#layers .n { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; border: 1px solid #0006; flex: none; }
+details { margin-top: 16px; } summary { cursor: pointer; color: var(--muted); font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+details h2 { margin-top: 10px; }
 #view canvas { position: absolute; inset: 0; display: block; }
 #view .overlay { cursor: crosshair; touch-action: none; }
 #view .overlay.panning { cursor: grabbing; }
@@ -27,3 +46,8 @@ h2 { font-size: 13px; margin: 16px 0 6px; color: var(--muted); font-weight: 600;
 table { width: 100%; border-collapse: collapse; background: var(--panel); border-radius: 6px; overflow: hidden; }
 td { padding: 4px 8px; border-bottom: 1px solid var(--line); font-size: 13px; }
 td.num { text-align: right; font-variant-numeric: tabular-nums; }
+
+#selection { margin-bottom: 12px; }
+#selection .section-head { margin-top: 0; }
+#sel-props th { text-align: left; font-weight: 400; color: var(--muted); font-size: 12px; padding: 4px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; vertical-align: top; }
+#sel-props td { overflow-wrap: anywhere; }
