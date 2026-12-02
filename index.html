@@ -11,7 +11,8 @@
     <h1>Visualiseur DWG</h1>
     <div class="actions">
       <label class="btn">Ouvrir un DWG…<input id="file" type="file" accept=".dwg" hidden /></label>
-      <button id="sample" class="btn secondary">Charger l'exemple</button>
+      <button id="sample" class="btn secondary">Exemple</button>
+      <button id="sample-aca" class="btn secondary" title="Fichier de test AutoCAD Architecture (projet ACadSharp, licence MIT)">Exemple Architecture</button>
       <span class="sep"></span>
       <button id="zoom-in" class="btn secondary icon" title="Zoom avant">+</button>
       <button id="zoom-out" class="btn secondary icon" title="Zoom arrière">−</button>
@@ -36,6 +37,10 @@
         <table id="sel-props"></table>
       </section>
       <div class="cards" id="summary"></div>
+      <section id="aec-section" hidden>
+        <div class="section-head"><h2>AutoCAD Architecture</h2></div>
+        <div id="aec-body"></div>
+      </section>
       <section id="layers-section" hidden>
         <div class="section-head">
           <h2>Calques</h2>

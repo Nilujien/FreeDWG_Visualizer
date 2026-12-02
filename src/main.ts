@@ -1,8 +1,8 @@
-import type { DwgDatabase } from '@mlightcad/libredwg-web';
-import { dwgVersion, readDwg } from './dwg';
+import { dwgVersion, readDwg, type DwgFile } from './dwg';
+import { aecLabel, summarize, toProxyEntities, isAec } from './aec';
 import { buildDrawing, listLayouts, type Drawing, type Layout } from './scene';
 import { Viewer } from './viewer';
-import { describe, typeLabel } from './properties';
+import { describe, entityLabel } from './properties';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const status = $('status');
@@ -16,7 +16,8 @@ const fmt = (n: number, d = 2) => n.toLocaleString('fr-FR', { maximumFractionDig
 const hex = (c: number) => `#${c.toString(16).padStart(6, '0')}`;
 
 /** Fichier ouvert : base DWG, présentations, et calques masqués par l'utilisateur (gardés d'un onglet à l'autre). */
-let current: { name: string; bytes: ArrayBuffer; db: DwgDatabase; layouts: Layout[]; readMs: number } | null = null;
+let current: { name: string; bytes: ArrayBuffer; file: DwgFile; db: DwgFile['db']; layouts: Layout[]; readMs: number;
+  extraModel: any[]; extraPaper: any[] } | null = null;
 let drawing: Drawing | null = null;
 const userVisibility = new Map<string, boolean>();
 
@@ -24,8 +25,14 @@ async function load(name: string, bytes: ArrayBuffer) {
   status.textContent = `Lecture de « ${name} »…`;
   const t0 = performance.now();
   try {
-    const db = await readDwg(bytes);
-    current = { name, bytes, db, layouts: listLayouts(db), readMs: performance.now() - t0 };
+    const file = await readDwg(bytes);
+    const db = file.db;
+    current = {
+      name, bytes, file, db, layouts: listLayouts(db), readMs: performance.now() - t0,
+      extraModel: toProxyEntities(file.custom, 'model', file.year),
+      extraPaper: toProxyEntities(file.custom, 'paper', file.year),
+    };
+    renderAec(file);
     userVisibility.clear();
     status.textContent = name;
     renderTabs(0);
@@ -55,7 +62,13 @@ $('tabs').addEventListener('click', (e) => {
 function show(layout: Layout | undefined) {
   if (!current) return;
   const t1 = performance.now();
-  drawing = buildDrawing(current.db, layout);
+  // Les objets personnalisés de l'espace papier appartiennent à la présentation active,
+  // que LibreDWG n'indique pas : on les rattache à la première présentation.
+  const firstPaper = current.layouts.find((l) => !l.isModel);
+  drawing = buildDrawing(current.db, layout, {
+    model: current.extraModel,
+    paper: layout && layout === firstPaper ? current.extraPaper : [],
+  });
   for (const [name, vis] of userVisibility) for (const b of drawing.layers.values()) if (b.name === name) b.visible = vis;
   viewer.load(drawing);
   const prepMs = performance.now() - t1;
@@ -82,7 +95,7 @@ function show(layout: Layout | undefined) {
   renderLayers();
 
   const list = (m: Map<string, number>) => [...m].sort((p, q) => q[1] - p[1])
-    .map(([t, n]) => `<tr><td>${esc(t)}</td><td class="num">${n}</td></tr>`).join('');
+    .map(([t, n]) => `<tr><td>${esc(isAec(t) ? aecLabel(t, true) : t)}</td><td class="num">${n}</td></tr>`).join('');
   $('details').innerHTML =
     `<h2>Affichées</h2><table>${list(drawing.drawn) || '<tr><td>Aucune</td></tr>'}</table>` +
     (drawing.skipped.size ? `<h2>Non affichées</h2><table>${list(drawing.skipped)}</table>` : '');
@@ -131,7 +144,7 @@ viewer.onSelectionChange = (picks) => {
   if (picks.length === 1) rows = describe(picks[0], esc);
   else {
     const byType = new Map<string, number>();
-    for (const p of picks) byType.set(typeLabel(p.entity.type), (byType.get(typeLabel(p.entity.type)) ?? 0) + 1);
+    for (const p of picks) byType.set(entityLabel(p.entity), (byType.get(entityLabel(p.entity)) ?? 0) + 1);
     const layers = [...new Set(picks.map((p) => p.layer))];
     rows = [
       ...[...byType].sort((a, b) => b[1] - a[1]).map(([t, n]) => [esc(t), String(n)] as [string, string]),
@@ -140,6 +153,25 @@ viewer.onSelectionChange = (picks) => {
   }
   $('sel-props').innerHTML = rows.map(([k, v]) => `<tr><th>${k}</th><td>${v}</td></tr>`).join('');
 };
+/** Panneau « AutoCAD Architecture » : objets personnalisés par type, et présence de graphismes. */
+function renderAec(file: DwgFile) {
+  const sec = $('aec-section');
+  const rows = summarize(file.custom);
+  const aecObjects = [...file.customObjects].filter(([k]) => isAec(k)).reduce((n, [, v]) => n + v, 0);
+  sec.hidden = rows.length === 0 && aecObjects === 0;
+  if (sec.hidden) return;
+  const missing = rows.reduce((n, r) => n + r.count - r.withGraphics, 0);
+  const total = rows.reduce((n, r) => n + r.count, 0);
+  $('aec-body').innerHTML =
+    `<table>${rows.map((r) => `<tr><td>${esc(r.label)}</td><td class="num">${r.count}</td>` +
+      `<td class="num ${r.withGraphics < r.count ? 'warn' : ''}" title="avec graphismes proxy">${r.withGraphics < r.count ? `${r.withGraphics} affichables` : '✓'}</td></tr>`).join('')}</table>` +
+    `<p class="note">${total ? `${total} objet${total > 1 ? 's' : ''} graphique${total > 1 ? 's' : ''}, ` : ''}` +
+    `${aecObjects} objet${aecObjects > 1 ? 's' : ''} non graphique${aecObjects > 1 ? 's' : ''} (styles, représentations d’affichage…).</p>` +
+    (missing ? `<p class="note warn">${missing} objet${missing > 1 ? 's' : ''} sans graphismes proxy ne peu${missing > 1 ? 'vent' : 't'} pas être affiché${missing > 1 ? 's' : ''}. ` +
+      `Dans AutoCAD Architecture, réglez PROXYGRAPHICS à 1 puis réenregistrez le fichier, ou utilisez « Exporter vers AutoCAD ».</p>` : '') +
+    `<p class="note">Ces objets sont dessinés d’après la représentation enregistrée avec le fichier. Leur calque d’origine n’est pas lisible : ils sont regroupés par type dans la liste des calques.</p>`;
+}
+
 $('sel-clear').addEventListener('click', () => viewer.setSelection([]));
 $('sel-zoom').addEventListener('click', () => {
   const picks = viewer.getSelection();
@@ -167,10 +199,12 @@ $<HTMLInputElement>('file').addEventListener('change', async (ev) => {
   if (f) load(f.name, await f.arrayBuffer());
   input.value = '';
 });
-$('sample').addEventListener('click', async () => {
-  const res = await fetch(`${import.meta.env.BASE_URL}samples/exemple.dwg`);
-  load('exemple.dwg', await res.arrayBuffer());
-});
+async function loadSample(file: string) {
+  const res = await fetch(`${import.meta.env.BASE_URL}samples/${file}`);
+  load(file, await res.arrayBuffer());
+}
+$('sample').addEventListener('click', () => loadSample('exemple.dwg'));
+$('sample-aca').addEventListener('click', () => loadSample('architecture.dwg'));
 $('fit').addEventListener('click', () => viewer.fit());
 $('zoom-in').addEventListener('click', () => viewer.zoomBy(1 / 1.5));
 $('zoom-out').addEventListener('click', () => viewer.zoomBy(1.5));

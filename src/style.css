@@ -49,5 +49,10 @@ td.num { text-align: right; font-variant-numeric: tabular-nums; }
 
 #selection { margin-bottom: 12px; }
 #selection .section-head { margin-top: 0; }
-#sel-props th { text-align: left; font-weight: 400; color: var(--muted); font-size: 12px; padding: 4px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; vertical-align: top; }
+#sel-props { table-layout: fixed; }
+#sel-props th { text-align: left; font-weight: 400; color: var(--muted); font-size: 12px; padding: 4px 8px; border-bottom: 1px solid var(--line); vertical-align: top; width: 42%; }
 #sel-props td { overflow-wrap: anywhere; }
+
+#aec-body .note { color: var(--muted); font-size: 12px; margin: 6px 0 0; }
+#aec-body .warn { color: #f0b54a; }
+.muted { color: var(--muted); }
