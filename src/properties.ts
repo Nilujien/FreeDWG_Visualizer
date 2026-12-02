@@ -1,6 +1,7 @@
 /** Propriétés affichées pour la sélection. */
 import { ACI } from './aci';
 import { cleanMText, cleanText, type Pick } from './scene';
+import { aecLabel, isAec } from './aec';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const TYPES: Record<string, string> = {
@@ -13,6 +14,36 @@ const TYPES: Record<string, string> = {
 };
 
 export const typeLabel = (t: string) => TYPES[t] ?? t;
+export const entityLabel = (e: any) => (e.type === 'PROXY_GRAPHICS' ? aecLabel(e.className) : typeLabel(e.type));
+
+/** Longueur et largeur de l'objet, mesurées dans l'axe de son plus long segment. */
+function orientedSize(p: Pick): [number, number] | null {
+  const s = p.segs;
+  let best = 0, ang = 0;
+  for (let i = 0; i < s.length; i += 4) {
+    const l = Math.hypot(s[i + 2] - s[i], s[i + 3] - s[i + 1]);
+    if (l > best) { best = l; ang = Math.atan2(s[i + 3] - s[i + 1], s[i + 2] - s[i]); }
+  }
+  if (!best) return null;
+  const c = Math.cos(-ang), sn = Math.sin(-ang);
+  let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+  for (let i = 0; i < s.length; i += 2) {
+    const u = s[i] * c - s[i + 1] * sn, v = s[i] * sn + s[i + 1] * c;
+    u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v);
+  }
+  return [u1 - u0, v1 - v0];
+}
+
+function largestArea(e: any): number {
+  let best = 0;
+  for (const p of e.prims ?? []) {
+    if (!((p.kind === 'line' && p.closed) || p.kind === 'fill') || p.pts.length < 3) continue;
+    let a = 0;
+    for (let i = 0, j = p.pts.length - 1; i < p.pts.length; j = i++) a += (p.pts[j].x + p.pts[i].x) * (p.pts[j].y - p.pts[i].y);
+    best = Math.max(best, Math.abs(a / 2));
+  }
+  return best;
+}
 
 const num = (n: number | undefined, d = 3) =>
   n === undefined || !Number.isFinite(n) ? '—' : n.toLocaleString('fr-FR', { maximumFractionDigits: d });
@@ -36,8 +67,8 @@ function colorLabel(e: any, resolved: number): string {
 export function describe(p: Pick, esc: (s: unknown) => string): [string, string][] {
   const e = p.entity;
   const rows: [string, string][] = [
-    ['Type', esc(typeLabel(e.type))],
-    ['Calque', esc(p.layer)],
+    ['Type', esc(entityLabel(e))],
+    ['Calque', e.type === 'PROXY_GRAPHICS' ? '<span class="muted">non lisible (regroupé par type)</span>' : esc(p.layer)],
     ['Couleur', colorLabel(e, p.color)],
   ];
   const add = (k: string, v: string) => rows.push([k, esc(v)]);
@@ -92,6 +123,16 @@ export function describe(p: Pick, esc: (s: unknown) => string): [string, string]
       add('Motif', e.solidFill === 1 ? 'Plein' : e.patternName ?? '—');
       add('Contours', String(e.boundaryPaths?.length ?? 0));
       break;
+    case 'PROXY_GRAPHICS': {
+      add('Classe', e.className);
+      if (e.appName && e.appName.length > 2) add('Application', e.appName);
+      const size = orientedSize(p);
+      if (size) add(isAec(e.className) && /WALL/.test(e.className) ? 'Longueur × épaisseur (graphismes)' : 'Dimensions (graphismes)', `${num(size[0])} × ${num(size[1])}`);
+      if (/SPACE|ZONE|SLAB/.test(e.className)) { const a = largestArea(e); if (a) add('Aire (graphismes)', num(a)); }
+      add('Primitives', String(e.prims.length));
+      if (e.unsupported?.length) add('Codes non décodés', e.unsupported.join(', '));
+      break;
+    }
     case 'POINT':
       add('Position', pt(e.position));
       break;

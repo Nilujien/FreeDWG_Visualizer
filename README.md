@@ -31,6 +31,20 @@ npm run build    # version statique dans dist/
 Le bouton « Charger l'exemple » ouvre `public/samples/exemple.dwg` (fichier de test LibreDWG, AutoCAD 2018).
 Le dernier fichier lu est disponible dans la console du navigateur sous `window.dwg`.
 
+## AutoCAD Architecture
+
+LibreDWG ne décode pas les objets AEC (murs, portes, fenêtres, espaces…). Le visualiseur les retrouve
+dans le fichier (`src/dwg.ts`) et les dessine à partir de leurs **graphismes proxy**, la représentation
+de secours qu'AutoCAD Architecture enregistre avec chaque objet (`src/proxy.ts`, d'après la spécification
+DWG de l'Open Design Alliance). Le panneau « AutoCAD Architecture » liste les objets par type et signale
+ceux qui n'ont pas de graphismes (fichier enregistré avec PROXYGRAPHICS = 0).
+
+Limites : on voit la représentation enregistrée (en général le plan), le calque d'origine de ces objets
+n'est pas lisible (ils sont regroupés par type), et les styles ou jeux de propriétés restent illisibles.
+
+`public/samples/architecture.dwg` provient des fichiers de test du projet
+[ACadSharp](https://github.com/DomCR/ACadSharp) (licence MIT).
+
 ## Déploiement
 
 Chaque push sur `main` construit le site et le publie sur GitHub Pages

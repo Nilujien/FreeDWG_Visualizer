@@ -230,7 +230,10 @@ const area = (p: Pt[]) => {
   return a / 2;
 };
 
-export function buildDrawing(db: DwgDatabase, layout?: Layout): Drawing {
+/** Objets supplémentaires à dessiner (objets personnalisés décodés depuis leurs graphismes proxy). */
+export interface ExtraEntities { model: Ent[]; paper: Ent[] }
+
+export function buildDrawing(db: DwgDatabase, layout?: Layout, extra?: ExtraEntities): Drawing {
   const layerDefs = new Map<string, Ent>();
   for (const l of db.tables.LAYER.entries as Ent[]) layerDefs.set(l.name, l);
   const blocksByName = new Map<string, Ent>();
@@ -608,6 +611,40 @@ export function buildDrawing(db: DwgDatabase, layout?: Layout): Drawing {
       case 'XLINE':
         infinite.push({ p: tf(ctx.m, e.firstPoint), d: { x: e.unitDirection.x, y: e.unitDirection.y }, both: e.type === 'XLINE', batch: b, color, pick });
         break;
+      case 'PROXY_GRAPHICS': {
+        // Objet personnalisé (AutoCAD Architecture…) : primitives décodées depuis ses graphismes proxy.
+        if (!e.prims?.length) { ok = false; break; }
+        const pc = (c: number | null) => (c === null ? color : c >= 0x1000000 ? c & 0xffffff : ACI[c] ?? color);
+        for (const p of e.prims as Ent[]) {
+          const c = pc(p.color);
+          switch (p.kind) {
+            case 'line': {
+              const pts = p.bulges ? bulgePoints(p.pts.map((q: Pt, k: number) => ({ ...q, bulge: p.bulges[k] ?? 0 })), p.closed) : p.pts;
+              addPolyline(b, c, ctx.m, pts, p.closed && !p.bulges);
+              break;
+            }
+            case 'fill': {
+              if (p.pts.length < 3) break;
+              const contour = p.pts.map((q: Pt) => new Vector2(q.x, q.y));
+              for (const [i1, i2, i3] of ShapeUtils.triangulateShape(contour, [])) addTri(b, c, ctx.m, p.pts[i1], p.pts[i2], p.pts[i3]);
+              break;
+            }
+            case 'circle':
+              addPolyline(b, c, ctx.m, arcPoints(p.c.x, p.c.y, p.r, p.r, 0, 0, TAU));
+              break;
+            case 'arc':
+              addPolyline(b, c, ctx.m, arcPoints(p.c.x, p.c.y, p.r, p.r, 0, p.start, p.sweep));
+              break;
+            case 'ellipse':
+              addPolyline(b, c, ctx.m, arcPoints(p.c.x, p.c.y, p.rx, p.ry, p.rot, p.start, ccwSweep(p.start, p.end)));
+              break;
+            case 'text':
+              addText(b, c, ctx.m, { x: p.p.x, y: p.p.y, h: p.h, rot: p.rot, wf: p.wf, text: cleanText(p.text), align: 'left', base: 'alphabetic' });
+              break;
+          }
+        }
+        break;
+      }
       case 'VIEWPORT':
         if (!drawViewport(e, ctx)) return;
         break;
@@ -616,7 +653,7 @@ export function buildDrawing(db: DwgDatabase, layout?: Layout): Drawing {
       default:
         ok = false;
     }
-    count(ok ? drawn : skipped, e.type);
+    count(ok ? drawn : skipped, e.type === 'PROXY_GRAPHICS' ? e.className : e.type);
   }
 
   /**
@@ -654,7 +691,8 @@ export function buildDrawing(db: DwgDatabase, layout?: Layout): Drawing {
 
   function modelEntities(): Ent[] {
     const ms = blocksByName.get('*Model_Space') ?? blocksByName.get('*MODEL_SPACE');
-    return ms?.entities?.length ? ms.entities : (db.entities as Ent[]).filter((x) => !ms || x.ownerBlockRecordSoftId === ms.handle);
+    const base: Ent[] = ms?.entities?.length ? ms.entities : (db.entities as Ent[]).filter((x) => !ms || x.ownerBlockRecordSoftId === ms.handle);
+    return extra?.model.length ? [...base, ...extra.model] : base;
   }
 
   function drawMText(b: LayerBatch, color: number, m: M, ins: Pt, raw: string, h: number, ap: number, rot: number, spacing: number) {
@@ -676,7 +714,7 @@ export function buildDrawing(db: DwgDatabase, layout?: Layout): Drawing {
   const root: Ctx = { m: ID, layer: null, color: null, depth: 0, clip: -1 };
   const space = layout && !layout.isModel ? blocksByHandle.get(layout.blockHandle) : null;
   const entities: Ent[] = space
-    ? (space.entities?.length ? space.entities : (db.entities as Ent[]).filter((e) => e.ownerBlockRecordSoftId === space.handle))
+    ? [...(space.entities?.length ? space.entities : (db.entities as Ent[]).filter((e) => e.ownerBlockRecordSoftId === space.handle)), ...(extra?.paper ?? [])]
     : modelEntities();
   for (const e of entities) {
     pick = {
