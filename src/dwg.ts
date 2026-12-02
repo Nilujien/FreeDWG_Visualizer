@@ -32,6 +32,8 @@ export interface CustomEntity {
   space: 'model' | 'paper' | 'block';
   /** Graphismes proxy enregistrés avec l'objet, s'il y en a. */
   graphics: Uint8Array | null;
+  /** Données propres de l'objet, non décodées par LibreDWG (flux de bits brut). */
+  data: Uint8Array | null;
 }
 
 export interface DwgFile {
@@ -45,6 +47,18 @@ export interface DwgFile {
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /**
+ * Flux de bits brut qu'a gardé LibreDWG pour un objet qu'il ne sait pas décoder
+ * (champs `num_unknown_bits` et `unknown_bits` de la structure Dwg_Object, en WebAssembly 32 bits).
+ */
+function unknownBits(w: any, o: number): Uint8Array | null {
+  if (!w.dwg_ptr_to_uint32_t_array || !w.dwg_ptr_to_unsigned_char_array) return null;
+  const f = w.dwg_ptr_to_uint32_t_array(o, 32) as ArrayLike<number>;
+  const size = f[0], nbits = f[27], ptr = f[28];
+  if (!ptr || !nbits || nbits > (size + 16) * 8) return null;
+  return Uint8Array.from(w.dwg_ptr_to_unsigned_char_array(ptr, Math.ceil(nbits / 8)) as ArrayLike<number>);
+}
+
+/**
  * Parcourt les objets bruts du fichier pour retrouver les entités personnalisées
  * (classe ≥ 500) et leurs graphismes proxy, que la conversion standard ignore.
  */
@@ -57,6 +71,8 @@ function readCustom(libredwg: LibreDwg, raw: any): Pick<DwgFile, 'custom' | 'cus
   const nc = libredwg.dwg_get_num_classes(raw);
   for (let k = 0; k < nc; k++) classes.push(libredwg.dwg_get_class(raw, k));
   const n = w.dwg_get_num_objects(raw);
+  // La lecture des données brutes suppose la disposition mémoire de Dwg_Object (128 octets).
+  const layoutOk = n > 1 && w.dwg_get_object(raw, 1) - w.dwg_get_object(raw, 0) === 128;
   for (let k = 0; k < n; k++) {
     try {
       const o = w.dwg_get_object(raw, k);
@@ -79,6 +95,7 @@ function readCustom(libredwg: LibreDwg, raw: any): Pick<DwgFile, 'custom' | 'cus
         className, appName: cls?.appname ?? '',
         space: mode === 2 ? 'model' : mode === 1 ? 'paper' : 'block',
         graphics: graphics && graphics.length > 8 ? new Uint8Array(graphics) : null,
+        data: layoutOk ? unknownBits(w, o) : null,
       });
     } catch (err) {
       console.warn('Objet personnalisé illisible', k, err);

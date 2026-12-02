@@ -162,6 +162,7 @@ function renderAec(file: DwgFile) {
   if (sec.hidden) return;
   const missing = rows.reduce((n, r) => n + r.count - r.withGraphics, 0);
   const total = rows.reduce((n, r) => n + r.count, 0);
+  const rebuilt = current ? [...current.extraModel, ...current.extraPaper].filter((e) => e.aec).length : 0;
   $('aec-body').innerHTML =
     `<table>${rows.map((r) => `<tr><td>${esc(r.label)}</td><td class="num">${r.count}</td>` +
       `<td class="num ${r.withGraphics < r.count ? 'warn' : ''}" title="avec graphismes proxy">${r.withGraphics < r.count ? `${r.withGraphics} affichables` : '✓'}</td></tr>`).join('')}</table>` +
@@ -169,7 +170,8 @@ function renderAec(file: DwgFile) {
     `${aecObjects} objet${aecObjects > 1 ? 's' : ''} non graphique${aecObjects > 1 ? 's' : ''} (styles, représentations d’affichage…).</p>` +
     (missing ? `<p class="note warn">${missing} objet${missing > 1 ? 's' : ''} sans graphismes proxy ne peu${missing > 1 ? 'vent' : 't'} pas être affiché${missing > 1 ? 's' : ''}. ` +
       `Dans AutoCAD Architecture, réglez PROXYGRAPHICS à 1 puis réenregistrez le fichier, ou utilisez « Exporter vers AutoCAD ».</p>` : '') +
-    `<p class="note">Ces objets sont dessinés d’après la représentation enregistrée avec le fichier. Leur calque d’origine n’est pas lisible : ils sont regroupés par type dans la liste des calques.</p>`;
+    (rebuilt ? `<p class="note">${rebuilt} objet${rebuilt > 1 ? 's' : ''} (murs, portes, fenêtres) n’avai${rebuilt > 1 ? 'ent' : 't'} qu’un cadre comme graphisme enregistré : ${rebuilt > 1 ? 'leur' : 'sa'} géométrie a été reconstruite à partir des données de l’objet.</p>` : '') +
+    `<p class="note">Les autres objets sont dessinés d’après la représentation enregistrée avec le fichier. Leur calque d’origine n’est pas lisible : ils sont regroupés par type dans la liste des calques.</p>`;
 }
 
 $('sel-clear').addEventListener('click', () => viewer.setSelection([]));

@@ -126,10 +126,14 @@ export function describe(p: Pick, esc: (s: unknown) => string): [string, string]
     case 'PROXY_GRAPHICS': {
       add('Classe', e.className);
       if (e.appName && e.appName.length > 2) add('Application', e.appName);
-      const size = orientedSize(p);
+      const g = e.aec;
+      if (g?.kind === 'wall') { add('Longueur', num(g.length)); add('Épaisseur', num(g.width)); }
+      else if (g?.kind === 'door') { add('Largeur du vantail', num(g.width)); if (g.frame) add('Montants', num(g.frame)); }
+      else if (g?.kind === 'window') { add('Largeur', num(g.width)); add('Hauteur d’allège', num(g.sill)); }
+      const size = g ? null : orientedSize(p);
       if (size) add(isAec(e.className) && /WALL/.test(e.className) ? 'Longueur × épaisseur (graphismes)' : 'Dimensions (graphismes)', `${num(size[0])} × ${num(size[1])}`);
       if (/SPACE|ZONE|SLAB/.test(e.className)) { const a = largestArea(e); if (a) add('Aire (graphismes)', num(a)); }
-      add('Primitives', String(e.prims.length));
+      add(g ? 'Géométrie' : 'Primitives', g ? 'reconstruite depuis les données de l’objet' : String(e.prims.length));
       if (e.unsupported?.length) add('Codes non décodés', e.unsupported.join(', '));
       break;
     }
