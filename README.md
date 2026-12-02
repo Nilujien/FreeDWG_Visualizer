@@ -27,6 +27,12 @@ npm run build    # version statique dans dist/
 Le bouton « Charger l'exemple » ouvre `public/samples/exemple.dwg` (fichier de test LibreDWG, AutoCAD 2018).
 Le dernier fichier lu est disponible dans la console du navigateur sous `window.dwg`.
 
+## Déploiement
+
+Chaque push sur `main` construit le site et le publie sur GitHub Pages
+(`.github/workflows/deploy.yml`). Les pull requests sont seulement construites, pour vérifier que le build passe.
+Prérequis, une seule fois : *Settings → Pages → Source : GitHub Actions*.
+
 ## Licence
 
 LibreDWG est sous GPLv3 : ce projet l'est donc aussi.
