@@ -52,6 +52,18 @@ n'est pas lisible (ils sont regroupés par type), et les styles ou jeux de propr
 `public/samples/architecture.dwg` provient des fichiers de test du projet
 [ACadSharp](https://github.com/DomCR/ACadSharp) (licence MIT).
 
+## Vue 3D
+
+Le bouton « 3D » affiche l'espace objet en perspective (glisser : tourner, clic droit ou Maj + glisser :
+déplacer, molette : zoom, double-clic : tout voir), avec le même réglage des calques qu'en 2D (`src/viewer3d.ts`).
+
+- Murs, portes et fenêtres AutoCAD Architecture reconstruits : volumes, avec ouvertures, allèges,
+  linteaux, vantail et vitrage. Les hauteurs sont déduites des cotes de l'objet, sans garantie.
+- Faces 3D, polylignes 3D, maillages polyfaces et polygonaux, lignes : à leurs vraies cotes Z.
+- Objets avec une épaisseur (propriété « hauteur » d'AutoCAD) : extrudés.
+- Le reste est posé à plat à son élévation. Les textes ne sont pas affichés en 3D.
+- Les solides ACIS (3DSOLID, REGION, BODY) ne sont pas affichés : LibreDWG n'en décode pas la géométrie.
+
 ## Déploiement
 
 Chaque push sur `main` construit le site et le publie sur GitHub Pages

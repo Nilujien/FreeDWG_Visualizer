@@ -136,6 +136,13 @@ export class Viewer {
     }
   }
 
+  /** Masque la vue 2D (pendant la vue 3D). */
+  setHidden(hidden: boolean) {
+    this.renderer.domElement.hidden = hidden;
+    this.overlay.hidden = hidden;
+    if (!hidden) this.requestRender();
+  }
+
   setLayerVisible(name: string, visible: boolean) {
     for (const g of this.byLayer.get(name) ?? []) g.visible = visible;
     if (visible) this.hiddenLayers.delete(name);

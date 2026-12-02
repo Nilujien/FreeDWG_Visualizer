@@ -2,12 +2,37 @@ import { dwgVersion, readDwg, type DwgFile } from './dwg';
 import { aecLabel, summarize, toProxyEntities, isAec } from './aec';
 import { buildDrawing, listLayouts, type Drawing, type Layout } from './scene';
 import { Viewer } from './viewer';
+import { Viewer3D } from './viewer3d';
 import { describe, entityLabel } from './properties';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const status = $('status');
 const viewer = new Viewer($('view'));
+const viewer3d = new Viewer3D($('view'));
 (window as any).viewer = viewer;
+(window as any).viewer3d = viewer3d;
+let mode3d = false;
+const HINT_2D = 'Clic : sélectionner · Maj + glisser : fenêtre · Glisser : déplacer · Molette : zoom';
+const HINT_3D = 'Glisser : tourner · Clic droit ou Maj + glisser : déplacer · Molette : zoom · Double-clic : recadrer';
+
+/** Calques masqués du dessin courant (pour la vue 3D). */
+const hiddenLayers = () => new Set([...(drawing?.layers.values() ?? [])].filter((b) => !b.visible).map((b) => b.name));
+
+function set3D(on: boolean) {
+  mode3d = on && !!drawing;
+  $('mode-3d').setAttribute('aria-pressed', String(mode3d));
+  viewer.setHidden(mode3d);
+  if (mode3d && drawing) viewer3d.load(drawing, hiddenLayers());
+  viewer3d.setActive(mode3d);
+  $('hint').textContent = mode3d ? HINT_3D : HINT_2D;
+  $('coords').hidden = mode3d;
+  if (mode3d) {
+    const s = viewer3d.stats;
+    status.textContent = `${current?.name ?? ''} · vue 3D : ${s.solids} volume${s.solids > 1 ? 's' : ''} AEC, ` +
+      `${s.real3d} objet${s.real3d > 1 ? 's' : ''} en 3D, ${s.flat} à plat`;
+  } else if (current) status.textContent = current.name;
+}
+$('mode-3d').addEventListener('click', () => set3D(!mode3d));
 
 function esc(s: unknown): string {
   return String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
@@ -71,6 +96,11 @@ function show(layout: Layout | undefined) {
   });
   for (const [name, vis] of userVisibility) for (const b of drawing.layers.values()) if (b.name === name) b.visible = vis;
   viewer.load(drawing);
+  // La vue 3D ne montre que l'espace objet.
+  const paper = !!layout && !layout.isModel;
+  ($('mode-3d') as HTMLButtonElement).disabled = paper;
+  $('mode-3d').title = paper ? 'La vue 3D montre l’espace objet : revenez à l’onglet Objet' : 'Vue 3D de l’espace objet';
+  if (mode3d) set3D(!paper);
   const prepMs = performance.now() - t1;
 
   const empty = $('empty');
@@ -123,6 +153,7 @@ function renderLayers() {
 function setLayer(name: string, on: boolean) {
   userVisibility.set(name, on);
   viewer.setLayerVisible(name, on);
+  viewer3d.setLayerVisible(name, on);
 }
 
 $('layers').addEventListener('change', (e) => {
@@ -207,9 +238,9 @@ async function loadSample(file: string) {
 }
 $('sample').addEventListener('click', () => loadSample('exemple.dwg'));
 $('sample-aca').addEventListener('click', () => loadSample('architecture.dwg'));
-$('fit').addEventListener('click', () => viewer.fit());
-$('zoom-in').addEventListener('click', () => viewer.zoomBy(1 / 1.5));
-$('zoom-out').addEventListener('click', () => viewer.zoomBy(1.5));
+$('fit').addEventListener('click', () => (mode3d ? viewer3d.fit(true) : viewer.fit()));
+$('zoom-in').addEventListener('click', () => (mode3d ? viewer3d.zoomBy(1 / 1.5) : viewer.zoomBy(1 / 1.5)));
+$('zoom-out').addEventListener('click', () => (mode3d ? viewer3d.zoomBy(1.5) : viewer.zoomBy(1.5)));
 
 document.addEventListener('dragover', (e) => { e.preventDefault(); document.body.classList.add('drag'); });
 document.addEventListener('dragleave', () => document.body.classList.remove('drag'));

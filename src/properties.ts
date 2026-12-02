@@ -130,6 +130,7 @@ export function describe(p: Pick, esc: (s: unknown) => string): [string, string]
       if (g?.kind === 'wall') { add('Longueur', num(g.length)); add('Épaisseur', num(g.width)); }
       else if (g?.kind === 'door') { add('Largeur du vantail', num(g.width)); if (g.frame) add('Montants', num(g.frame)); }
       else if (g?.kind === 'window') { add('Largeur', num(g.width)); add('Hauteur d’allège', num(g.sill)); }
+      if (g) add('Hauteur (déduite)', num(g.height));
       const size = g ? null : orientedSize(p);
       if (size) add(isAec(e.className) && /WALL/.test(e.className) ? 'Longueur × épaisseur (graphismes)' : 'Dimensions (graphismes)', `${num(size[0])} × ${num(size[1])}`);
       if (/SPACE|ZONE|SLAB/.test(e.className)) { const a = largestArea(e); if (a) add('Aire (graphismes)', num(a)); }
