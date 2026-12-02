@@ -3,7 +3,7 @@
  * Zoom à la molette autour du curseur, déplacement au glisser, « ajuster à l'écran ».
  */
 import * as THREE from 'three';
-import type { Drawing, TextItem } from './scene';
+import type { Drawing, LayerBatch } from './scene';
 
 export class Viewer {
   private renderer: THREE.WebGLRenderer;
@@ -11,8 +11,10 @@ export class Viewer {
   private camera = new THREE.OrthographicCamera(-1, 1, 1, -1, -10, 10);
   private overlay: HTMLCanvasElement;
   private ctx2d: CanvasRenderingContext2D;
-  private groups = new Map<string, THREE.Group>();
-  private texts = new Map<string, TextItem[]>();
+  /** Un groupe Three.js par lot (calque, fenêtre), et la liste des groupes de chaque calque. */
+  private groups: THREE.Object3D[] = [];
+  private byLayer = new Map<string, THREE.Object3D[]>();
+  private textBatches: LayerBatch[] = [];
   private drawing: Drawing | null = null;
   /** Origine locale : soustraite aux coordonnées pour garder la précision en float32. */
   private origin = { x: 0, y: 0 };
@@ -28,6 +30,7 @@ export class Viewer {
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
     this.renderer.setPixelRatio(window.devicePixelRatio);
     this.renderer.setClearColor(0x1b1d23);
+    this.renderer.localClippingEnabled = true;
     this.overlay = document.createElement('canvas');
     this.overlay.className = 'overlay';
     this.ctx2d = this.overlay.getContext('2d')!;
@@ -38,7 +41,7 @@ export class Viewer {
   }
 
   load(d: Drawing) {
-    for (const g of this.groups.values()) {
+    for (const g of this.groups) {
       this.scene.remove(g);
       g.traverse((o) => {
         const m = o as THREE.Mesh;
@@ -46,8 +49,9 @@ export class Viewer {
         (m.material as THREE.Material | undefined)?.dispose?.();
       });
     }
-    this.groups.clear();
-    this.texts.clear();
+    this.groups = [];
+    this.byLayer.clear();
+    this.textBatches = [];
     this.drawing = d;
     const b = d.bounds ?? { minX: 0, minY: 0, maxX: 1, maxY: 1 };
     this.origin = { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 };
@@ -68,30 +72,57 @@ export class Viewer {
       return arr;
     };
 
+    const add = (name: string | null, g: THREE.Object3D) => {
+      this.scene.add(g);
+      this.groups.push(g);
+      if (name !== null) {
+        if (!this.byLayer.has(name)) this.byLayer.set(name, []);
+        this.byLayer.get(name)!.push(g);
+      }
+    };
+
+    // Feuille de la présentation : rectangle gris clair derrière le dessin.
+    if (d.sheet) {
+      const s = d.sheet;
+      const shape = new THREE.Shape([
+        new THREE.Vector2(s.minX - ox, s.minY - oy), new THREE.Vector2(s.maxX - ox, s.minY - oy),
+        new THREE.Vector2(s.maxX - ox, s.maxY - oy), new THREE.Vector2(s.minX - ox, s.maxY - oy),
+      ]);
+      const paper = new THREE.Mesh(new THREE.ShapeGeometry(shape), new THREE.MeshBasicMaterial({ color: 0x25282f }));
+      paper.position.z = -1;
+      add(null, paper);
+    }
+
     for (const layer of d.layers.values()) {
       const g = new THREE.Group();
       g.visible = layer.visible;
+      // Fenêtre de présentation : on découpe la géométrie au cadre (4 plans de coupe).
+      const planes = layer.clip ? [
+        new THREE.Plane(new THREE.Vector3(1, 0, 0), -(layer.clip.minX - ox)),
+        new THREE.Plane(new THREE.Vector3(-1, 0, 0), layer.clip.maxX - ox),
+        new THREE.Plane(new THREE.Vector3(0, 1, 0), -(layer.clip.minY - oy)),
+        new THREE.Plane(new THREE.Vector3(0, -1, 0), layer.clip.maxY - oy),
+      ] : null;
       if (layer.tris.length) {
         const geo = new THREE.BufferGeometry();
         geo.setAttribute('position', new THREE.BufferAttribute(positions(layer.tris), 3));
         geo.setAttribute('color', new THREE.BufferAttribute(colorsFor(layer.triColors, 3), 3));
-        g.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide })));
+        g.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, clippingPlanes: planes })));
       }
       if (layer.segs.length) {
         const geo = new THREE.BufferGeometry();
         geo.setAttribute('position', new THREE.BufferAttribute(positions(layer.segs), 3));
         geo.setAttribute('color', new THREE.BufferAttribute(colorsFor(layer.segColors, 2), 3));
-        g.add(new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ vertexColors: true })));
+        g.add(new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ vertexColors: true, clippingPlanes: planes })));
       }
       if (layer.points.length) {
         const geo = new THREE.BufferGeometry();
         geo.setAttribute('position', new THREE.BufferAttribute(positions(layer.points), 3));
         geo.setAttribute('color', new THREE.BufferAttribute(colorsFor(layer.pointColors, 1), 3));
-        g.add(new THREE.Points(geo, new THREE.PointsMaterial({ vertexColors: true, size: 3, sizeAttenuation: false })));
+        g.add(new THREE.Points(geo, new THREE.PointsMaterial({ vertexColors: true, size: 3, sizeAttenuation: false, clippingPlanes: planes })));
       }
-      this.scene.add(g);
-      this.groups.set(layer.name, g);
-      this.texts.set(layer.name, layer.texts);
+      add(layer.name, g);
+      if (layer.texts.length) this.textBatches.push(layer);
     }
     const v = d.savedView;
     if (v && (!d.bounds || (v.maxX > d.bounds.minX && v.minX < d.bounds.maxX && v.maxY > d.bounds.minY && v.minY < d.bounds.maxY))) {
@@ -102,10 +133,8 @@ export class Viewer {
   }
 
   setLayerVisible(name: string, visible: boolean) {
-    const g = this.groups.get(name);
-    const l = this.drawing?.layers.get(name);
-    if (g) g.visible = visible;
-    if (l) l.visible = visible;
+    for (const g of this.byLayer.get(name) ?? []) g.visible = visible;
+    for (const b of this.drawing?.layers.values() ?? []) if (b.name === name) b.visible = visible;
     this.requestRender();
   }
 
@@ -206,15 +235,24 @@ export class Viewer {
     const minX = this.center.x - (this.w / 2) * this.upp, maxX = this.center.x + (this.w / 2) * this.upp;
     const minY = this.center.y - (this.h / 2) * this.upp, maxY = this.center.y + (this.h / 2) * this.upp;
     let drawnCount = 0;
-    for (const [name, items] of this.texts) {
-      if (!this.drawing?.layers.get(name)?.visible) continue;
-      for (const t of items) {
+    for (const batch of this.textBatches) {
+      if (!batch.visible) continue;
+      const clip = batch.clip;
+      if (clip) {
+        const x0 = (clip.minX - this.origin.x - this.center.x) / this.upp + this.w / 2;
+        const y0 = this.h / 2 - (clip.maxY - this.origin.y - this.center.y) / this.upp;
+        g.save();
+        g.beginPath();
+        g.rect(x0, y0, (clip.maxX - clip.minX) / this.upp, (clip.maxY - clip.minY) / this.upp);
+        g.clip();
+      }
+      for (const t of batch.texts) {
         const px = t.h / this.upp;
         if (px < 2) continue;
         const x = t.x - this.origin.x, y = t.y - this.origin.y;
         const reach = t.h * Math.max(8, t.text.length);
         if (x + reach < minX || x - reach > maxX || y + reach < minY || y - reach > maxY) continue;
-        if (++drawnCount > 20000) return;
+        if (++drawnCount > 20000) break;
         const sx = (x - this.center.x) / this.upp + this.w / 2;
         const sy = this.h / 2 - (y - this.center.y) / this.upp;
         g.save();
@@ -230,6 +268,7 @@ export class Viewer {
         g.fillText(t.text, 0, dy);
         g.restore();
       }
+      if (clip) g.restore();
     }
   }
 }

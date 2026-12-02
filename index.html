@@ -19,13 +19,24 @@
     </div>
   </header>
   <div class="layout">
-    <div id="view">
-      <p id="empty">Glissez-déposez un fichier .dwg ici, ou utilisez les boutons ci-dessus.</p>
+    <div class="main">
+      <nav id="tabs" aria-label="Espace objet et présentations"></nav>
+      <div id="view">
+        <p id="empty">Glissez-déposez un fichier .dwg ici, ou utilisez les boutons ci-dessus.</p>
+      </div>
+      <footer id="statusbar"><span id="coords">X — · Y —</span><span id="hint">Molette : zoom · Glisser : déplacer · Double-clic : tout voir</span></footer>
     </div>
     <aside id="panel">
       <p id="status">Aucun fichier.</p>
       <div class="cards" id="summary"></div>
-      <div id="details"></div>
+      <section id="layers-section" hidden>
+        <div class="section-head">
+          <h2>Calques</h2>
+          <span><button id="layers-all" class="link">Tout afficher</button> · <button id="layers-none" class="link">Tout masquer</button></span>
+        </div>
+        <ul id="layers"></ul>
+      </section>
+      <details id="details-wrap" hidden><summary>Entités</summary><div id="details"></div></details>
     </aside>
   </div>
   <script type="module" src="/src/main.ts"></script>

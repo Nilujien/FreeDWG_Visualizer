@@ -1,5 +1,6 @@
+import type { DwgDatabase } from '@mlightcad/libredwg-web';
 import { dwgVersion, readDwg } from './dwg';
-import { buildDrawing } from './scene';
+import { buildDrawing, listLayouts, type Drawing, type Layout } from './scene';
 import { Viewer } from './viewer';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -10,48 +11,123 @@ const viewer = new Viewer($('view'));
 function esc(s: unknown): string {
   return String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 }
-const fmt = (n: number) => n.toLocaleString('fr-FR', { maximumFractionDigits: 2 });
+const fmt = (n: number, d = 2) => n.toLocaleString('fr-FR', { maximumFractionDigits: d });
+const hex = (c: number) => `#${c.toString(16).padStart(6, '0')}`;
+
+/** Fichier ouvert : base DWG, présentations, et calques masqués par l'utilisateur (gardés d'un onglet à l'autre). */
+let current: { name: string; bytes: ArrayBuffer; db: DwgDatabase; layouts: Layout[]; readMs: number } | null = null;
+let drawing: Drawing | null = null;
+const userVisibility = new Map<string, boolean>();
 
 async function load(name: string, bytes: ArrayBuffer) {
   status.textContent = `Lecture de « ${name} »…`;
   const t0 = performance.now();
   try {
     const db = await readDwg(bytes);
-    const t1 = performance.now();
-    const drawing = buildDrawing(db);
-    viewer.load(drawing);
-    const t2 = performance.now();
-    const empty = $('empty');
-    empty.hidden = drawing.drawn.size > 0;
-    empty.textContent = 'Aucune entité à afficher dans l’espace objet de ce fichier.';
-
-    let segs = 0, texts = 0;
-    for (const l of drawing.layers.values()) { segs += l.segs.length / 4; texts += l.texts.length; }
-    const b = drawing.bounds;
-    $('summary').innerHTML = [
-      ['Version', esc(dwgVersion(bytes))],
-      ['Calques', db.tables.LAYER.entries.length],
-      ['Emprise', b ? `${fmt(b.maxX - b.minX)} × ${fmt(b.maxY - b.minY)}` : '—'],
-      ['Segments', segs.toLocaleString('fr-FR')],
-      ['Textes', texts.toLocaleString('fr-FR')],
-      ['Lecture', `${Math.round(t1 - t0)} ms`],
-      ['Préparation', `${Math.round(t2 - t1)} ms`],
-    ].map(([k, v]) => `<div class="card"><span>${k}</span><strong>${v}</strong></div>`).join('');
-
-    const list = (m: Map<string, number>) => [...m].sort((p, q) => q[1] - p[1])
-      .map(([t, n]) => `<tr><td>${esc(t)}</td><td class="num">${n}</td></tr>`).join('');
-    $('details').innerHTML =
-      `<h2>Entités affichées</h2><table>${list(drawing.drawn) || '<tr><td>Aucune</td></tr>'}</table>` +
-      (drawing.skipped.size ? `<h2>Non affichées</h2><table>${list(drawing.skipped)}</table>` : '');
-
+    current = { name, bytes, db, layouts: listLayouts(db), readMs: performance.now() - t0 };
+    userVisibility.clear();
     status.textContent = name;
+    renderTabs(0);
+    show(current.layouts[0]);
     (window as any).dwg = db;
-    (window as any).drawing = drawing;
   } catch (err) {
     console.error(err);
     status.textContent = `Échec de la lecture de « ${name} » : ${(err as Error).message}`;
   }
 }
+
+function renderTabs(active: number) {
+  const tabs = $('tabs');
+  if (!current || current.layouts.length < 2) { tabs.innerHTML = ''; return; }
+  tabs.innerHTML = current.layouts
+    .map((l, i) => `<button role="tab" data-i="${i}" aria-selected="${i === active}">${esc(l.name)}</button>`).join('');
+}
+
+$('tabs').addEventListener('click', (e) => {
+  const btn = (e.target as HTMLElement).closest('button');
+  if (!btn || !current) return;
+  const i = +btn.dataset.i!;
+  renderTabs(i);
+  show(current.layouts[i]);
+});
+
+function show(layout: Layout | undefined) {
+  if (!current) return;
+  const t1 = performance.now();
+  drawing = buildDrawing(current.db, layout);
+  for (const [name, vis] of userVisibility) for (const b of drawing.layers.values()) if (b.name === name) b.visible = vis;
+  viewer.load(drawing);
+  const prepMs = performance.now() - t1;
+
+  const empty = $('empty');
+  empty.hidden = drawing.drawn.size > 0;
+  empty.textContent = layout && !layout.isModel
+    ? 'Cette présentation est vide.'
+    : 'Aucune entité à afficher dans l’espace objet de ce fichier.';
+
+  let segs = 0, texts = 0;
+  for (const l of drawing.layers.values()) { segs += l.segs.length / 4; texts += l.texts.length; }
+  const b = drawing.bounds;
+  $('summary').innerHTML = [
+    ['Version', esc(dwgVersion(current.bytes))],
+    ['Calques', current.db.tables.LAYER.entries.length],
+    ['Emprise', b ? `${fmt(b.maxX - b.minX)} × ${fmt(b.maxY - b.minY)}` : '—'],
+    ['Segments', segs.toLocaleString('fr-FR')],
+    ['Textes', texts.toLocaleString('fr-FR')],
+    ['Lecture', `${Math.round(current.readMs)} ms`],
+    ['Préparation', `${Math.round(prepMs)} ms`],
+  ].map(([k, v]) => `<div class="card"><span>${k}</span><strong>${v}</strong></div>`).join('');
+
+  renderLayers();
+
+  const list = (m: Map<string, number>) => [...m].sort((p, q) => q[1] - p[1])
+    .map(([t, n]) => `<tr><td>${esc(t)}</td><td class="num">${n}</td></tr>`).join('');
+  $('details').innerHTML =
+    `<h2>Affichées</h2><table>${list(drawing.drawn) || '<tr><td>Aucune</td></tr>'}</table>` +
+    (drawing.skipped.size ? `<h2>Non affichées</h2><table>${list(drawing.skipped)}</table>` : '');
+  $('details-wrap').hidden = false;
+  (window as any).drawing = drawing;
+}
+
+function layerVisible(name: string): boolean {
+  if (userVisibility.has(name)) return userVisibility.get(name)!;
+  return drawing?.layerList.find((l) => l.name === name)?.visible ?? true;
+}
+
+function renderLayers() {
+  if (!drawing) return;
+  $('layers-section').hidden = drawing.layerList.length === 0;
+  $('layers').innerHTML = drawing.layerList.map((l) => {
+    const on = layerVisible(l.name);
+    return `<li><label class="${on ? '' : 'off'}" title="${esc(l.name)}">` +
+      `<input type="checkbox" data-layer="${esc(l.name)}" ${on ? 'checked' : ''} />` +
+      `<i class="swatch" style="background:${hex(l.color)}"></i>` +
+      `<span class="name">${esc(l.name)}</span><span class="n">${l.count}</span></label></li>`;
+  }).join('');
+}
+
+function setLayer(name: string, on: boolean) {
+  userVisibility.set(name, on);
+  viewer.setLayerVisible(name, on);
+}
+
+$('layers').addEventListener('change', (e) => {
+  const input = e.target as HTMLInputElement;
+  const name = input.dataset.layer;
+  if (name === undefined) return;
+  setLayer(name, input.checked);
+  input.closest('label')?.classList.toggle('off', !input.checked);
+});
+$('layers-all').addEventListener('click', () => { drawing?.layerList.forEach((l) => setLayer(l.name, true)); renderLayers(); });
+$('layers-none').addEventListener('click', () => { drawing?.layerList.forEach((l) => setLayer(l.name, false)); renderLayers(); });
+
+viewer.onCursor = (x, y) => {
+  if (!drawing) return;
+  // Précision adaptée à l'étendue du dessin
+  const span = drawing.bounds ? Math.max(drawing.bounds.maxX - drawing.bounds.minX, drawing.bounds.maxY - drawing.bounds.minY) : 1;
+  const d = span > 10000 ? 1 : span > 100 ? 2 : 4;
+  $('coords').textContent = `X ${fmt(x, d)} · Y ${fmt(y, d)}`;
+};
 
 $<HTMLInputElement>('file').addEventListener('change', async (ev) => {
   const input = ev.target as HTMLInputElement;
@@ -75,3 +151,6 @@ document.addEventListener('drop', async (e) => {
   const f = e.dataTransfer?.files[0];
   if (f) load(f.name, await f.arrayBuffer());
 });
+
+// Accès depuis la console du navigateur, pratique pour explorer un fichier.
+(window as any).dwgApp = { get current() { return current; }, show };
