@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Visualiseur DWG</title>
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+  <header>
+    <h1>Visualiseur DWG</h1>
+    <div class="actions">
+      <label class="btn">Ouvrir un DWG…<input id="file" type="file" accept=".dwg" hidden /></label>
+      <button id="sample" class="btn secondary">Charger l'exemple</button>
+      <span class="sep"></span>
+      <button id="zoom-in" class="btn secondary icon" title="Zoom avant">+</button>
+      <button id="zoom-out" class="btn secondary icon" title="Zoom arrière">−</button>
+      <button id="fit" class="btn secondary" title="Ajuster à l'écran (double-clic)">Ajuster</button>
+    </div>
+  </header>
+  <div class="layout">
+    <div id="view">
+      <p id="empty">Glissez-déposez un fichier .dwg ici, ou utilisez les boutons ci-dessus.</p>
+    </div>
+    <aside id="panel">
+      <p id="status">Aucun fichier.</p>
+      <div class="cards" id="summary"></div>
+      <div id="details"></div>
+    </aside>
+  </div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

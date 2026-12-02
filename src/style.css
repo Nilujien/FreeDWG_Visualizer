@@ -1,0 +1,29 @@
+:root { color-scheme: dark; --bg: #16181d; --panel: #20232b; --line: #323642; --text: #e6e8ee; --muted: #9aa1b1; --accent: #4c8dff; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; }
+body { margin: 0; font: 14px/1.45 system-ui, sans-serif; background: var(--bg); color: var(--text); display: flex; flex-direction: column; }
+body.drag #view { outline: 3px dashed var(--accent); outline-offset: -8px; }
+header { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+h1 { font-size: 17px; margin: 0; }
+h2 { font-size: 13px; margin: 16px 0 6px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+.actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.sep { width: 8px; }
+.btn { background: var(--accent); color: #fff; border: 0; border-radius: 6px; padding: 7px 12px; cursor: pointer; font: inherit; }
+.btn.secondary { background: var(--panel); border: 1px solid var(--line); color: var(--text); }
+.btn.icon { width: 34px; padding: 7px 0; font-weight: 600; }
+.layout { flex: 1; display: flex; min-height: 0; }
+#view { position: relative; flex: 1; min-width: 0; overflow: hidden; background: #1b1d23; }
+#view canvas { position: absolute; inset: 0; display: block; }
+#view .overlay { cursor: crosshair; touch-action: none; }
+#view .overlay.panning { cursor: grabbing; }
+#empty { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; color: var(--muted); z-index: 1; pointer-events: none; }
+#panel { width: 280px; border-left: 1px solid var(--line); padding: 12px; overflow: auto; }
+@media (max-width: 760px) { .layout { flex-direction: column; } #panel { width: auto; max-height: 35vh; border-left: 0; border-top: 1px solid var(--line); } }
+#status { margin: 0 0 10px; color: var(--muted); overflow-wrap: anywhere; }
+.cards { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
+.card span { display: block; color: var(--muted); font-size: 11px; } .card strong { font-size: 13px; overflow-wrap: anywhere; }
+table { width: 100%; border-collapse: collapse; background: var(--panel); border-radius: 6px; overflow: hidden; }
+td { padding: 4px 8px; border-bottom: 1px solid var(--line); font-size: 13px; }
+td.num { text-align: right; font-variant-numeric: tabular-nums; }
