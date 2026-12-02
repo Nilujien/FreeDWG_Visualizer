@@ -1,7 +1,7 @@
 /** Objets AutoCAD Architecture (AEC) : noms en français et préparation pour l'affichage. */
 import type { CustomEntity } from './dwg';
 import { decodeProxyGraphics, type Primitive } from './proxy';
-import { reconstructAec, type AecInfo } from './aecGeometry';
+import { reconstructAec, type AecInfo, type Solid } from './aecGeometry';
 
 const NAMES: Record<string, [string, string]> = {
   // classe : [singulier, pluriel]
@@ -71,6 +71,8 @@ export interface ProxyEntity {
   unsupported: number[];
   /** Cotes retrouvées dans les données de l'objet, quand sa géométrie a été reconstruite. */
   aec?: AecInfo;
+  /** Volumes reconstruits, pour la vue 3D. */
+  solids?: Solid[];
 }
 
 export function toProxyEntities(list: CustomEntity[], space: 'model' | 'paper', year: number): ProxyEntity[] {
@@ -88,7 +90,7 @@ export function toProxyEntities(list: CustomEntity[], space: 'model' | 'paper', 
     const shapes = reconstructAec(ents.map((e) => ({ handle: e.handle, className: e.className, prims: e.prims, data: data.get(e.handle) ?? null })));
     for (const e of ents) {
       const sh = shapes.get(e.handle);
-      if (sh) { e.prims = sh.prims; e.aec = sh.info; }
+      if (sh) { e.prims = sh.prims; e.aec = sh.info; e.solids = sh.solids; }
     }
   } catch (err) {
     console.warn('Reconstruction AEC impossible', err);

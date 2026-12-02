@@ -35,6 +35,9 @@ details { margin-top: 16px; } summary { cursor: pointer; color: var(--muted); fo
 details h2 { margin-top: 10px; }
 #view canvas { position: absolute; inset: 0; display: block; }
 #view .overlay { cursor: crosshair; touch-action: none; }
+#view .view3d { cursor: grab; touch-action: none; }
+.btn[aria-pressed="true"] { background: var(--accent); color: #fff; border-color: var(--accent); }
+.btn:disabled { opacity: .45; cursor: not-allowed; }
 #view .overlay.panning { cursor: grabbing; }
 #empty { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; color: var(--muted); z-index: 1; pointer-events: none; }
 #panel { width: 280px; border-left: 1px solid var(--line); padding: 12px; overflow: auto; }

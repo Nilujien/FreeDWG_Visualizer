@@ -128,13 +128,32 @@ export interface AecSource { handle: string; className: string; prims: Primitive
 
 /** Cotes reconstruites, affichées dans les propriétés. */
 export type AecInfo =
-  | { kind: 'wall'; length: number; width: number }
-  | { kind: 'door'; width: number; frame: number }
-  | { kind: 'window'; width: number; sill: number };
+  | { kind: 'wall'; length: number; width: number; height: number }
+  | { kind: 'door'; width: number; frame: number; height: number }
+  | { kind: 'window'; width: number; sill: number; height: number };
 
-export interface AecShape { prims: Primitive[]; info: AecInfo }
+/** Volume pour la vue 3D : base en parallélogramme (o, o+u, o+u+v, o+v) extrudée de z0 à z0+h. */
+export interface Solid { o: Vec; u: Vec; v: Vec; z0: number; h: number; glass?: boolean }
 
-interface Wall { handle: string; o: Vec; x: Vec; n: Vec; length: number; width: number; gaps: [number, number][]; sills: [number, number][] }
+export interface AecShape { prims: Primitive[]; info: AecInfo; solids: Solid[] }
+
+interface Hole { a: number; b: number; bottom: number; top: number }
+interface Wall {
+  handle: string; o: Vec; x: Vec; n: Vec; z0: number; length: number; width: number; height: number;
+  gaps: [number, number][]; sills: [number, number][]; holes: Hole[];
+}
+
+/**
+ * Hauteur parmi les cotes restantes. Le format ne dit pas quel réel est la hauteur :
+ * pour une ouverture c'est la cote qui suit la largeur, pour un mur la première plus grande que l'épaisseur.
+ */
+function heightAfter(cand: number[], used: number[], min: number, fallback: number, afterValue?: number): number {
+  const start = afterValue === undefined ? 0 : cand.indexOf(afterValue) + 1;
+  for (const v of cand.slice(start)) if (!used.includes(v) && v > min) return v;
+  return fallback;
+}
+const solid = (o: Vec, u: Vec, v: Vec, z0: number, h: number, glass = false): Solid => ({ o, u, v, z0, h, glass });
+const scl = (a: Vec, k: number): Vec => ({ x: a.x * k, y: a.y * k });
 
 const line = (...pts: Vec[]): Primitive => ({ kind: 'line', pts, closed: false, color: null });
 
@@ -151,13 +170,14 @@ export function reconstructAec(list: AecSource[]): Map<string, AecShape> {
   const walls: Wall[] = [];
   for (const { s, box, pl, cand } of parsed) {
     if (s.className !== 'AEC_WALL') continue;
-    const { o, x } = pl!;
+    const { o, x, z } = pl!;
     const left = { x: -x.y, y: x.x };
     found: for (const L of cand) for (const W of cand) for (const side of [1, -1]) {
       const n = { x: left.x * side, y: left.y * side };
       const e = add(o, x, L);
       if (!sameBox(boxOf([o, e, add(e, n, W), add(o, n, W)]), box!)) continue;
-      walls.push({ handle: s.handle, o, x, n, length: L, width: W, gaps: [], sills: [] });
+      const height = heightAfter(cand, [L, W], W, W * 12);
+      walls.push({ handle: s.handle, o, x, n, z0: z, length: L, width: W, height, gaps: [], sills: [], holes: [] });
       break found;
     }
   }
@@ -197,12 +217,17 @@ export function reconstructAec(list: AecSource[]): Map<string, AecShape> {
         if (!sameBox(boxOf(faces(wd)), box!)) continue;
         const a = o, b = add(o, x, wd), c = add(b, y, depth), d = add(o, y, depth);
         const mid0 = add(o, y, depth / 2), mid1 = add(b, y, depth / 2);
+        const hw = heightAfter(cand, [wd], wd * 0.2, wd, wd);
+        const g = depth * 0.08;
         out.set(s.handle, {
           prims: [{ kind: 'line', pts: [a, b, c, d], closed: true, color: null }, line(mid0, mid1)],
-          info: { kind: 'window', width: wd, sill: z },
+          info: { kind: 'window', width: wd, sill: z - w.z0, height: hw },
+          solids: [solid(add(o, y, depth / 2 - g / 2), scl(x, wd), scl(y, g), z, hw, true)],
         });
-        w.gaps.push([Math.min(t, t + dir * wd), Math.max(t, t + dir * wd)]);
-        w.sills.push([Math.min(t, t + dir * wd), Math.max(t, t + dir * wd)]);
+        const [ga, gb] = [Math.min(t, t + dir * wd), Math.max(t, t + dir * wd)];
+        w.gaps.push([ga, gb]);
+        w.sills.push([ga, gb]);
+        w.holes.push({ a: ga, b: gb, bottom: z - w.z0, top: z - w.z0 + hw });
         break;
       }
       continue;
@@ -221,12 +246,18 @@ export function reconstructAec(list: AecSource[]): Map<string, AecShape> {
         line(hinge, add(hinge, y, r)), // vantail ouvert
         { kind: 'line', pts: arc, closed: false, color: null }, // débattement
       ];
+      const hd = Math.min(heightAfter(cand, [r, f], r, r * 2, r), w.height);
+      const thick = Math.max(f * 0.8, r * 0.04);
+      const solids: Solid[] = [solid(hinge, scl(y, r), scl(x, thick), z, hd)]; // vantail ouvert
       if (f > 0) for (const s0 of [0, span - f]) {
         const p0 = add(o, x, s0), p1 = add(p0, x, f);
         prims.push({ kind: 'line', pts: [p0, p1, add(p1, y, depth), add(p0, y, depth)], closed: true, color: null });
+        solids.push(solid(p0, scl(x, f), scl(y, depth), z, hd));
       }
-      out.set(s.handle, { prims, info: { kind: 'door', width: r, frame: f } });
-      w.gaps.push([Math.min(t, t + dir * span), Math.max(t, t + dir * span)]);
+      out.set(s.handle, { prims, info: { kind: 'door', width: r, frame: f, height: hd }, solids });
+      const [ga, gb] = [Math.min(t, t + dir * span), Math.max(t, t + dir * span)];
+      w.gaps.push([ga, gb]);
+      w.holes.push({ a: ga, b: gb, bottom: z - w.z0, top: z - w.z0 + hd });
       break door;
     }
   }
@@ -249,7 +280,21 @@ export function reconstructAec(list: AecSource[]): Map<string, AecShape> {
     for (const [a, b] of w.sills) for (const u of [0, w.width]) prims.push(line(at(a, u), at(b, u)));
     if (!gaps.some(([a]) => a <= 1e-9)) prims.push(line(at(0, 0), at(0, w.width)));
     if (!gaps.some(([, b]) => b >= w.length - 1e-9)) prims.push(line(at(w.length, 0), at(w.length, w.width)));
-    out.set(w.handle, { prims, info: { kind: 'wall', length: w.length, width: w.width } });
+    // Volume : pleins entre les ouvertures, allèges et linteaux au droit des ouvertures.
+    const solids: Solid[] = [];
+    const seg = (a: number, b: number, z0: number, z1: number) => {
+      if (b - a > 1e-9 && z1 - z0 > 1e-9) solids.push(solid(at(a, 0), scl(w.x, b - a), scl(w.n, w.width), w.z0 + z0, z1 - z0));
+    };
+    const holes = [...w.holes].sort((p, q) => p.a - q.a);
+    let s0 = 0;
+    for (const hl of holes) {
+      seg(s0, hl.a, 0, w.height);
+      seg(Math.max(hl.a, 0), Math.min(hl.b, w.length), 0, Math.max(0, hl.bottom));
+      seg(Math.max(hl.a, 0), Math.min(hl.b, w.length), Math.min(w.height, hl.top), w.height);
+      s0 = Math.max(s0, hl.b);
+    }
+    seg(s0, w.length, 0, w.height);
+    out.set(w.handle, { prims, info: { kind: 'wall', length: w.length, width: w.width, height: w.height }, solids });
   }
   return out;
 }
